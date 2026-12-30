@@ -89,6 +89,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     sun.target.updateMatrixWorld()
   }
   const fillBounce = new T.DirectionalLight(0x8bb6e8, .28); fillBounce.position.set(-28, 16, -24); scene.add(fillBounce)
+  const worldMuzzleLight = new T.PointLight(0xffb85c, 0, 8); scene.add(worldMuzzleLight)
   const sky = createAtmosphericSky(sun.position, SKY_PRESETS.desert)
   sky.applyPreset(SKY_PRESETS.desert, scene)
   scene.add(sky.mesh)
@@ -165,6 +166,8 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const weaponRim = new T.DirectionalLight(0x9ec6ef, .22); weaponRim.position.set(-2, 1, -2)
   weaponScene.add(weaponCamera, weaponHemi, weaponLight, weaponLight.target, weaponRim)
   const invCamQuat = new T.Quaternion(), localSunDir = new T.Vector3()
+  const sunProbeRay = new T.Ray(), sunDirWorld = new T.Vector3(), muzzleLightForward = new T.Vector3()
+  let baseWeaponSunIntensity = 2.35, baseWeaponHemiIntensity = .38, sunVisibility = 1
   let wasGrounded = true
   const previewScene = new T.Scene(); previewScene.background = new T.Color(0x151a20)
   previewScene.add(new T.HemisphereLight(0xcceaff, 0x56615b, 2))
@@ -398,6 +401,20 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     const shouldRenderScene = state.active || backgroundDirty
     const shouldRenderWeapon = !!(viewmodel && state.active)
     if (shouldRenderScene || shouldRenderWeapon) {
+      if (state.active && world) {
+        sunDirWorld.copy(sunOffset).normalize()
+        sunProbeRay.set(camera.position, sunDirWorld)
+        const sunBlocked = world.tree.rayIntersect(sunProbeRay)
+        const targetVis = sunBlocked && sunBlocked.distance < 120 ? .24 : 1
+        sunVisibility += (targetVis - sunVisibility) * (1 - Math.exp(-8 * dt))
+      }
+      if (flashTimer > 0 && state.active) {
+        camera.getWorldDirection(muzzleLightForward)
+        worldMuzzleLight.position.copy(camera.position).addScaledVector(muzzleLightForward, .65)
+        worldMuzzleLight.intensity = 2.6
+      } else {
+        worldMuzzleLight.intensity = 0
+      }
       const drawWorld = () => {
         if (shouldRenderScene) {
           sky.update(camera.position); updateSunShadowFocus(camera.position); scene.updateMatrixWorld()
@@ -408,6 +425,8 @@ export function createCombat(host: HTMLElement, state: CombatState) {
           invCamQuat.copy(camera.quaternion).invert()
           localSunDir.copy(sunOffset).normalize().applyQuaternion(invCamQuat)
           weaponLight.position.copy(localSunDir).multiplyScalar(4)
+          weaponLight.intensity = baseWeaponSunIntensity * sunVisibility
+          weaponHemi.intensity = baseWeaponHemiIntensity * (1.28 - .28 * sunVisibility)
           weaponRim.position.copy(localSunDir).multiplyScalar(-3).add(new T.Vector3(0, 1.5, 0))
           renderer.autoClear = false; renderer.clearDepth(); renderer.render(weaponScene, weaponCamera); renderer.autoClear = true
         }
@@ -495,8 +514,11 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     sunOffset.set(...loaded.definition.sunOffset)
     sun.color.setHex(loaded.definition.sunColor); sun.intensity = loaded.definition.sunIntensity
     hemiLight.color.setHex(loaded.definition.hemiSky); hemiLight.groundColor.setHex(loaded.definition.hemiGround); hemiLight.intensity = loaded.definition.hemiIntensity
-    weaponLight.color.setHex(loaded.definition.sunColor); weaponLight.intensity = loaded.definition.sunIntensity * 1.02
-    weaponHemi.color.setHex(loaded.definition.hemiSky); weaponHemi.groundColor.setHex(loaded.definition.hemiGround); weaponHemi.intensity = Math.max(.34, loaded.definition.hemiIntensity * .72)
+    baseWeaponSunIntensity = loaded.definition.sunIntensity * 1.02
+    baseWeaponHemiIntensity = Math.max(.34, loaded.definition.hemiIntensity * .72)
+    weaponLight.color.setHex(loaded.definition.sunColor); weaponLight.intensity = baseWeaponSunIntensity
+    weaponHemi.color.setHex(loaded.definition.hemiSky); weaponHemi.groundColor.setHex(loaded.definition.hemiGround); weaponHemi.intensity = baseWeaponHemiIntensity
+    sunVisibility = 1
     sky.setSunDirection(sunOffset); sky.applyPreset(loaded.definition.sky, scene)
     world = prepareWorld(loaded.scene, loaded.prepareOptions)
     upgradeMapMaterials(world.root, anisotropy)
