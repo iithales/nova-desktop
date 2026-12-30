@@ -4,6 +4,7 @@ import { M4, createRifleHandling, rifleSpread, reloadCues } from './handling'
 import { createImpacts } from './impacts'
 import { createImpactParticles } from './particles'
 import { createTracers } from './tracers'
+import { createTacticalRadar, type RadarContact } from './radar'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
@@ -36,7 +37,7 @@ export interface CombatState {
   reloading: boolean; spread: number; reloadProgress: number; hit: number; hurt: number; fps: number; message: string
   killfeed: KillFeedItem[]
 }
-type Enemy = { name: string; root: T.Group; health: number; cooldown: number; operator: Operator; home: T.Vector3; path: T.Vector3[]; pathTimer: number }
+type Enemy = { name: string; root: T.Group; health: number; cooldown: number; spotted: number; fireFlash: number; operator: Operator; home: T.Vector3; path: T.Vector3[]; pathTimer: number }
 export function createCombat(host: HTMLElement, state: CombatState) {
   const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
   const dpr = () => Math.max(1, window.devicePixelRatio || 1)
@@ -121,6 +122,9 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const preview = new T.Group(); preview.position.set(0, -1, 0); previewScene.add(preview)
   const previewCamera = new T.PerspectiveCamera(35, 1, .1, 20); previewCamera.position.set(0, .25, 4.3); previewCamera.lookAt(0, 0, 0)
   let previewRenderer: T.WebGLRenderer | undefined
+  let tacticalRadar: ReturnType<typeof createTacticalRadar> | undefined
+  let radarElapsed = 0
+  const radarContacts: RadarContact[] = []
   const ray = new T.Raycaster(), keys = new Set<string>(), direction = new T.Vector3()
   let firing = false, yaw = 0, pitch = 0, shotTimer = 0, reloadTimer = 0, flashTimer = 0, stepTimer = 0
   let movementSpeed = 0, reloadCue = 0
@@ -131,7 +135,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     state.killfeed.splice(0, state.killfeed.length)
     Object.assign(state, { health: 100, ammo: M4.magazine, reserve: 120, kills: 0, total: 5, seconds: 120, result: '', reloading: false, spread: .0015, reloadProgress: 0, hit: 0, hurt: 0, message: '清除地图内的 5 名敌人' })
     camera.position.copy(world?.spawn || new T.Vector3()).add(new T.Vector3(0, 1.65, 0)); player?.reset(); yaw = pitch = elapsed = reloadTimer = shotTimer = flashTimer = stepTimer = movementSpeed = 0; firing = false; keys.clear(); direction.set(0, 0, 0); handling.reset(); viewmodel?.reset(); camera.rotation.set(0, 0, 0)
-    enemies.forEach((e, i) => { e.health = 100; e.operator.reset(); e.root.visible = true; e.root.position.copy(e.home); e.cooldown = 2.5 + i * .3; e.path = []; e.pathTimer = i * .23 })
+    enemies.forEach((e, i) => { e.health = 100; e.spotted = 0; e.fireFlash = 0; e.operator.reset(); e.root.visible = true; e.root.position.copy(e.home); e.cooldown = 2.5 + i * .3; e.path = []; e.pathTimer = i * .23 })
   }
   function pause() { state.active = false; firing = false; keys.clear(); direction.set(0, 0, 0); flashTimer = 0; handling.reset(); audio.stop() }
   function finish(message: string) { state.result = message; pause(); document.exitPointerLock(); if (state.health > 0) audio.play('win') }
@@ -252,6 +256,8 @@ export function createCombat(host: HTMLElement, state: CombatState) {
         enemy.cooldown -= dt
         ray.set(origin, target.normalize()); const obstruction = world?.tree.rayIntersect(ray.ray)
         const visible = !obstruction || obstruction.distance > distance
+        enemy.spotted = visible ? 2.4 : Math.max(0, enemy.spotted - dt)
+        enemy.fireFlash = Math.max(0, enemy.fireFlash - dt)
         let moving = false
         enemy.pathTimer -= dt
         if (distance > 5 || !visible) {
@@ -269,7 +275,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
         }
         enemy.operator.update(dt, moving)
         if (visible && distance < 30 && enemy.cooldown <= 0) {
-          enemy.cooldown = 1.1 + Math.random() * .8; enemy.operator.react('shoot'); audio.play('enemy', origin, distance)
+          enemy.cooldown = 1.1 + Math.random() * .8; enemy.spotted = 3.0; enemy.fireFlash = .45; enemy.operator.react('shoot'); audio.play('enemy', origin, distance)
           const hitPlayer = Math.random() < .65
           const tracerEnd = camera.position.clone().add(new T.Vector3((Math.random() - .5) * (hitPlayer ? .25 : 1.1), -.15 + (Math.random() - .5) * .35, (Math.random() - .5) * (hitPlayer ? .25 : 1.1)))
           tracers.spawn(origin, tracerEnd, { enemy: true })
@@ -298,6 +304,24 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       weaponLight.position.copy(localSunDir).multiplyScalar(4)
       weaponRim.position.copy(localSunDir).multiplyScalar(-3).add(new T.Vector3(0, 1.5, 0))
       renderer.autoClear = false; renderer.clearDepth(); renderer.render(weaponScene, weaponCamera); renderer.autoClear = true
+    }
+    if (tacticalRadar && state.active) {
+      radarElapsed += dt
+      if (radarElapsed >= 1 / 30) {
+        radarElapsed = 0
+        radarContacts.length = 0
+        for (const peer of peers.values()) {
+          radarContacts.push({ x: peer.operator.root.position.x, z: peer.operator.root.position.z, kind: 'ally', alpha: 1 })
+        }
+        for (const enemy of enemies) {
+          if (enemy.health > 0 && enemy.spotted > 0) {
+            radarContacts.push({ x: enemy.root.position.x, z: enemy.root.position.z, kind: 'enemy', alpha: Math.min(1, enemy.spotted / .8), firing: enemy.fireFlash > 0 })
+          }
+        }
+        const px = player?.position.x ?? camera.position.x
+        const pz = player?.position.z ?? camera.position.z
+        tacticalRadar.render(px, pz, yaw, radarContacts)
+      }
     }
     previewElapsed = state.active ? 0 : Math.min(previewElapsed + dt, .1)
     if (previewRenderer && !state.active && previewElapsed >= 1 / 30) {
@@ -365,6 +389,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       object.castShadow = !object.userData.noShadowCast && !isTransparent
     })
     scene.add(world.root); player = createPlayerController(world); renderMap = partitionMap(world.root)
+    tacticalRadar?.setWorld(world.cells)
     // The map never moves: stop rebuilding its hierarchy's world matrices every frame.
     world.root.traverse(object => { object.matrixAutoUpdate = false })
     enemies.forEach((enemy, index) => {
@@ -406,7 +431,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       for (const [index, position] of world.enemySpawns.entries()) {
         const operator = createOperator(body, clips, rifleAsset.scene, 2)
         operator.root.position.copy(position); operator.root.traverse(o => { o.userData.enemyIndex = index }); scene.add(operator.root)
-        enemies.push({ name: `BOT 0${index + 1}`, root: operator.root, operator, home: position.clone(), health: 100, cooldown: 2.5, path: [], pathTimer: 0 })
+        enemies.push({ name: `BOT 0${index + 1}`, root: operator.root, operator, home: position.clone(), health: 100, cooldown: 2.5, spotted: 0, fireFlash: 0, path: [], pathTimer: 0 })
       }
       previewOperator = createOperator(body, clips, rifleAsset.scene, skinIndex); preview.add(previewOperator.root)
       viewmodel = createTacticalViewmodel(rifleAsset.scene, skinIndex); weaponCamera.add(viewmodel.root)
@@ -452,6 +477,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       backgroundDirty = true
     },
     preview(element: HTMLElement) { previewRenderer = new T.WebGLRenderer({ antialias: true }); previewRenderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); previewRenderer.outputEncoding = T.sRGBEncoding; previewRenderer.toneMapping = T.ACESFilmicToneMapping; previewRenderer.domElement.style.cssText = 'width:100%;height:100%;display:block'; element.appendChild(previewRenderer.domElement) },
+    radar(canvas: HTMLCanvasElement) { tacticalRadar?.dispose(); tacticalRadar = createTacticalRadar(canvas); if (world) tacticalRadar.setWorld(world.cells) },
     skin(index: number) { skinIndex = index; previewOperator?.setSkin(index); viewmodel?.setSkin(index) },
     mute(value: boolean) { audio.muted = value },
     dispose() {
@@ -459,7 +485,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       window.removeEventListener('resize', resize); window.removeEventListener('blur', blur); document.removeEventListener('pointerlockchange', lock)
       window.removeEventListener('mousemove', move); window.removeEventListener('mousedown', down); window.removeEventListener('mouseup', up)
       window.removeEventListener('keydown', keydown); window.removeEventListener('keyup', keyup); host.removeEventListener('contextmenu', context)
-      previewRenderer?.dispose(); previewRenderer?.domElement.remove(); enemies.forEach(e => e.operator.dispose()); previewOperator?.dispose(); unmountWorld(); draco.dispose(); sky.dispose(); environment?.dispose(); disposeAssets(); viewmodel?.dispose(); renderer.dispose(); renderer.domElement.remove()
+      previewRenderer?.dispose(); previewRenderer?.domElement.remove(); tacticalRadar?.dispose(); enemies.forEach(e => e.operator.dispose()); previewOperator?.dispose(); unmountWorld(); draco.dispose(); sky.dispose(); environment?.dispose(); disposeAssets(); viewmodel?.dispose(); renderer.dispose(); renderer.domElement.remove()
     },
   }
 }

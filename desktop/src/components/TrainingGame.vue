@@ -2,6 +2,12 @@
   <main class="training">
     <div ref="viewport" class="viewport" />
 
+    <!-- Top-Left CS Tactical Minimap / Radar -->
+    <div v-show="state.active" class="radar-wrap" aria-hidden="true">
+      <canvas ref="radarCanvas" width="160" height="160" />
+      <span class="radar-caption">{{ state.mapTag }}</span>
+    </div>
+
     <!-- Top-Center CS Tactical Scoreboard & Match Timer -->
     <header class="hud-top">
       <div class="hud-score">
@@ -211,6 +217,7 @@ const state = reactive<CombatState>({
   killfeed: [],
 })
 const skinPreview = ref<HTMLDivElement>()
+const radarCanvas = ref<HTMLCanvasElement>()
 const skin = ref(0)
 const skins = operatorSkins.map(item => item.name)
 function selectSkin(index: number) { skin.value = index; game?.skin(index) }
@@ -220,6 +227,7 @@ onMounted(() => {
   try {
     game = createCombat(viewport.value!, state)
     game.preview(skinPreview.value!)
+    if (radarCanvas.value) game.radar(radarCanvas.value)
   } catch (error) {
     failure.value = `无法初始化 3D 场景：${error instanceof Error ? error.message : String(error)}`
   }
@@ -230,6 +238,19 @@ onUnmounted(() => game?.dispose())
 <style scoped>
 .training, .viewport { position: absolute; inset: 0; }
 .training { color: #edf1f5; background: #0d1014; }
+
+/* Top-Left Tactical Radar */
+.radar-wrap {
+  position: absolute; top: 14px; left: 18px;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  pointer-events: none;
+}
+.radar-wrap canvas { display: block; width: 156px; height: 156px; }
+.radar-caption {
+  padding: 2px 8px;
+  font-size: 9px; font-weight: 700; letter-spacing: .18em; color: #b7c4d0;
+  background: rgba(11, 14, 18, 0.72); border: 1px solid rgba(255, 255, 255, 0.12);
+}
 
 /* Top-Center CS Scoreboard */
 .hud-top {
