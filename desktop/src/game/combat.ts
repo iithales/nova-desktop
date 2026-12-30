@@ -198,6 +198,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       }
       if (firing && state.active) shoot()
       else shotTimer = Math.max(0, shotTimer)
+      impacts.update(dt)
       state.spread = rifleSpread(movementSpeed, !!player?.grounded, handling.heat)
       camera.rotation.set(T.MathUtils.clamp(pitch + handling.pitch, -1.48, 1.48), yaw + handling.yaw, 0)
       for (const enemy of enemies) {
