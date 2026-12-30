@@ -6,6 +6,54 @@ import { createOperatorGrip } from './operator-grip'
 import * as SkeletonModule from 'three/examples/jsm/utils/SkeletonUtils.js'
 const { clone } = SkeletonModule as unknown as { clone(source: T.Object3D): T.Object3D }
 
+let sharedShadow: { geometry: T.PlaneGeometry; texture: T.DataTexture; material: T.MeshBasicMaterial; refs: number } | undefined
+
+function acquireContactShadow() {
+  if (!sharedShadow) {
+    const size = 64
+    const data = new Uint8Array(size * size * 4)
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = (x / (size - 1)) * 2 - 1
+        const dy = (y / (size - 1)) * 2 - 1
+        const r = Math.hypot(dx, dy)
+        const falloff = r >= 1 ? 0 : Math.pow(1 - r * r, 2.2)
+        const i = (y * size + x) * 4
+        data[i] = 12; data[i + 1] = 15; data[i + 2] = 20
+        data[i + 3] = Math.round(falloff * 128)
+      }
+    }
+    const texture = new T.DataTexture(data, size, size, T.RGBAFormat)
+    texture.needsUpdate = true
+    const geometry = new T.PlaneGeometry(.92, .92)
+    geometry.rotateX(-Math.PI / 2)
+    const material = new T.MeshBasicMaterial({
+      map: texture, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+    })
+    sharedShadow = { geometry, texture, material, refs: 0 }
+  }
+  sharedShadow.refs++
+  const mesh = new T.Mesh(sharedShadow.geometry, sharedShadow.material)
+  mesh.name = 'OperatorContactShadow'
+  mesh.position.y = .015
+  mesh.castShadow = false
+  mesh.receiveShadow = false
+  mesh.renderOrder = 2
+  return mesh
+}
+
+function releaseContactShadow() {
+  if (!sharedShadow) return
+  sharedShadow.refs--
+  if (sharedShadow.refs <= 0) {
+    sharedShadow.geometry.dispose()
+    sharedShadow.texture.dispose()
+    sharedShadow.material.dispose()
+    sharedShadow = undefined
+  }
+}
+
 // Older Three CPU skinning/raycasting does not normalize interleaved integer weights.
 export function prepareTacticalAsset(root: T.Object3D) {
   const visited = new Set<T.BufferGeometry>()
@@ -81,6 +129,8 @@ export function createTacticalOperator(template: T.Group, clips: T.AnimationClip
   const bodyHit = new T.Mesh(bodyGeometry, hitMaterial); bodyHit.position.set(0, .85, 0); root.add(bodyHit)
   const headHit = new T.Mesh(headGeometry, hitMaterial); headHit.userData.head = true
   headHit.position.copy(head.getWorldPosition(new T.Vector3())).add(new T.Vector3(0, .09, 0)); headHit.updateMatrixWorld(true); head.attach(headHit)
+  const contactShadow = acquireContactShadow()
+  root.add(contactShadow)
   let moving = false
   function setSkin(index: number) {
     const palette = operatorSkin(index)
@@ -97,7 +147,7 @@ export function createTacticalOperator(template: T.Group, clips: T.AnimationClip
     react(name: 'shoot' | 'hit' | 'reload' | 'death') {
       if (dead) return
       dead = name === 'death'
-      if (dead) grip.release()
+      if (dead) { grip.release(); contactShadow.visible = false }
       reaction?.fadeOut(.08)
       reaction = reactions.get(name)!
       reaction.reset().setEffectiveWeight(1).fadeIn(.08).play()
@@ -106,7 +156,7 @@ export function createTacticalOperator(template: T.Group, clips: T.AnimationClip
     },
     reset() {
       grip.restorePose()
-      mixer.stopAllAction(); reaction = undefined; reactionTime = 0; dead = false; moving = false
+      mixer.stopAllAction(); reaction = undefined; reactionTime = 0; dead = false; moving = false; contactShadow.visible = true
       actions[0]!.reset().setEffectiveWeight(1).play(); mixer.update(0); fitSupport()
     },
     update(dt: number, walking: boolean) {
@@ -121,7 +171,7 @@ export function createTacticalOperator(template: T.Group, clips: T.AnimationClip
       if (!dead) grip.restorePose()
       mixer.update(dt); fitSupport()
     },
-    dispose() { mixer.stopAllAction(); mixer.uncacheRoot(root); root.traverse(o => { if (o instanceof T.SkinnedMesh) o.skeleton.dispose() }); materials.forEach(m => m.dispose()); hitMaterial.dispose(); bodyGeometry.dispose(); headGeometry.dispose() },
+    dispose() { mixer.stopAllAction(); mixer.uncacheRoot(root); root.traverse(o => { if (o instanceof T.SkinnedMesh) o.skeleton.dispose() }); materials.forEach(m => m.dispose()); hitMaterial.dispose(); bodyGeometry.dispose(); headGeometry.dispose(); releaseContactShadow() },
   }
 }
 
