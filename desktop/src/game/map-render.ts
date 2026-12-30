@@ -28,7 +28,7 @@ export function partitionMap(root: T.Object3D, cellSize = 12) {
       // Share source attributes; each chunk has only a small independent index buffer.
       for (const [name, attribute] of Object.entries(geometry.attributes)) part.setAttribute(name, attribute)
       part.setIndex(group.indices); part.boundingBox = group.bounds; part.boundingSphere = group.bounds.getBoundingSphere(new T.Sphere())
-      const child = new T.Mesh(part, mesh.material); child.name = mesh.name; child.castShadow = false; child.receiveShadow = mesh.receiveShadow
+      const child = new T.Mesh(part, mesh.material); child.name = mesh.name; child.castShadow = mesh.castShadow; child.receiveShadow = mesh.receiveShadow
       container.add(child); generated.push(part); chunks++
     }
     mesh.parent!.add(container); mesh.parent!.remove(mesh)

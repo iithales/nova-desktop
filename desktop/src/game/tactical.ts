@@ -38,6 +38,8 @@ export function createTacticalOperator(template: T.Group, clips: T.AnimationClip
       return materials.get(material)!
     })
     object.material = Array.isArray(object.material) ? copied : copied[0]!
+    object.castShadow = object.visible
+    object.receiveShadow = object.visible
     if (object instanceof T.SkinnedMesh) object.frustumCulled = false
   })
   const mixer = new T.AnimationMixer(root)
@@ -70,6 +72,7 @@ export function createTacticalOperator(template: T.Group, clips: T.AnimationClip
   model.scale.multiplyScalar(scale); model.position.multiplyScalar(scale); model.position.y -= bottom * scale
   root.updateMatrixWorld(true)
   const grip = createOperatorGrip(root, weaponTemplate)
+  root.traverse(o => { if (o instanceof T.Mesh && o.visible) { o.castShadow = true; o.receiveShadow = true } })
   function fitSupport() { if (!dead) grip.update(reaction === reactions.get('reload')) }
   fitSupport()
   const head = root.getObjectByName('mixamorigHead')!

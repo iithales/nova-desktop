@@ -36,12 +36,39 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   let quality = 'auto', renderScale = targetPixelRatio('auto'), slowSeconds = 0, fastSeconds = 0, backgroundDirty = true, previewElapsed = 0
   renderer.setPixelRatio(renderScale); renderer.outputEncoding = T.sRGBEncoding
   renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.02
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap
   state.renderScale = Math.round(renderScale * 100)
   host.appendChild(renderer.domElement)
   const scene = new T.Scene(); scene.matrixAutoUpdate = false
   const camera = new T.PerspectiveCamera(M4.fov, 1, .05, 320); camera.rotation.order = 'YXZ'; scene.add(camera)
   const hemiLight = new T.HemisphereLight(0x9ec6ef, 0x6e5c46, .52); scene.add(hemiLight)
-  const sun = new T.DirectionalLight(0xfff1d6, 2.35); sun.position.set(36, 52, 26); scene.add(sun)
+  const sunOffset = new T.Vector3(36, 52, 26)
+  const sun = new T.DirectionalLight(0xfff1d6, 2.35); sun.position.copy(sunOffset); sun.castShadow = true
+  const shadowExtent = 34
+  sun.shadow.camera.left = -shadowExtent; sun.shadow.camera.right = shadowExtent
+  sun.shadow.camera.top = shadowExtent; sun.shadow.camera.bottom = -shadowExtent
+  sun.shadow.camera.near = 2; sun.shadow.camera.far = 155
+  sun.shadow.bias = -.00045; sun.shadow.normalBias = .032
+  scene.add(sun); scene.add(sun.target)
+  const configureShadows = (preset: string) => {
+    const maxTex = renderer.capabilities.maxTextureSize || 2048
+    const size = preset === 'low' ? 1024 : preset === 'high' ? Math.min(4096, maxTex) : 2048
+    if (sun.shadow.mapSize.x !== size) {
+      sun.shadow.mapSize.set(size, size)
+      sun.shadow.map?.dispose()
+      sun.shadow.map = null as unknown as T.WebGLRenderTarget
+    }
+  }
+  configureShadows(quality)
+  const updateSunShadowFocus = (focus: T.Vector3) => {
+    const texel = (shadowExtent * 2) / Math.max(512, sun.shadow.mapSize.x)
+    const sx = Math.round(focus.x / texel) * texel
+    const sy = Math.round(focus.y / texel) * texel
+    const sz = Math.round(focus.z / texel) * texel
+    sun.target.position.set(sx, sy, sz)
+    sun.position.set(sx + sunOffset.x, sy + sunOffset.y, sz + sunOffset.z)
+    sun.target.updateMatrixWorld()
+  }
   const fillBounce = new T.DirectionalLight(0x8bb6e8, .28); fillBounce.position.set(-28, 16, -24); scene.add(fillBounce)
   const sky = createAtmosphericSky(sun.position, SKY_PRESETS.desert)
   sky.applyPreset(SKY_PRESETS.desert, scene)
@@ -204,7 +231,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       peer.operator.update(dt, t.animation !== 'idle')
     }
     // Static map nodes have matrixAutoUpdate disabled; camera and animated actors still need world matrices each frame.
-    if (state.active || backgroundDirty) { sky.update(camera.position); scene.updateMatrixWorld(); renderer.render(scene, camera); backgroundDirty = false; state.triangles = renderer.info.render.triangles }
+    if (state.active || backgroundDirty) { sky.update(camera.position); updateSunShadowFocus(camera.position); scene.updateMatrixWorld(); renderer.render(scene, camera); backgroundDirty = false; state.triangles = renderer.info.render.triangles }
     if (viewmodel && state.active) { renderer.autoClear = false; renderer.clearDepth(); renderer.render(weaponScene, weaponCamera); renderer.autoClear = true }
     previewElapsed = state.active ? 0 : Math.min(previewElapsed + dt, .1)
     if (previewRenderer && !state.active && previewElapsed >= 1 / 30) {
@@ -257,7 +284,15 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       const map = mapResult.value, rifleAsset = rifleResult.value, body = bodyResult.value.scene
       prepareTacticalAsset(body); prepareTacticalAsset(rifleAsset.scene)
       const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
-      world = prepareWorld(map.scene); upgradeMapMaterials(world.root, anisotropy); scene.add(world.root); player = createPlayerController(world); renderMap = partitionMap(world.root)
+      world = prepareWorld(map.scene); upgradeMapMaterials(world.root, anisotropy)
+      world.root.traverse(object => {
+        if (!(object instanceof T.Mesh)) return
+        const firstMat = Array.isArray(object.material) ? object.material[0] : object.material
+        const isTransparent = !!(firstMat && firstMat.transparent && firstMat.opacity < .5)
+        object.receiveShadow = true
+        object.castShadow = !object.userData.noShadowCast && !isTransparent
+      })
+      scene.add(world.root); player = createPlayerController(world); renderMap = partitionMap(world.root)
       // The map never moves: stop rebuilding its hierarchy's world matrices every frame.
       world.root.traverse(object => { object.matrixAutoUpdate = false })
       for (const asset of [body, rifleAsset.scene]) asset.traverse(object => { if (object instanceof T.Mesh) for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
@@ -306,6 +341,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       quality = value; slowSeconds = fastSeconds = 0
       renderScale = targetPixelRatio(value)
       renderer.setPixelRatio(renderScale)
+      configureShadows(value)
       state.renderScale = Math.round(renderScale * 100)
       backgroundDirty = true
     },
