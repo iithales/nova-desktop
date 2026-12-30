@@ -89,7 +89,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const weaponScene = new T.Scene(), weaponCamera = new T.PerspectiveCamera(65, 1, .025, 10)
   weaponScene.add(weaponCamera, new T.HemisphereLight(0xe6efff, 0x56534b, 1.5))
   const weaponLight = new T.DirectionalLight(0xffecd4, 1.8); weaponLight.position.set(-2, 3, 4); weaponScene.add(weaponLight)
-  const previewScene = new T.Scene(); previewScene.background = new T.Color(0x1c2d35)
+  const previewScene = new T.Scene(); previewScene.background = new T.Color(0x151a20)
   previewScene.add(new T.HemisphereLight(0xcceaff, 0x56615b, 2))
   const rim = new T.DirectionalLight(0xffddb0, 2); rim.position.set(-2, 4, 3); previewScene.add(rim)
   const preview = new T.Group(); preview.position.set(0, -1, 0); previewScene.add(preview)

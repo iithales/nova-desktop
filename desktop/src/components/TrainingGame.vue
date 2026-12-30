@@ -1,57 +1,381 @@
 <template>
   <main class="training">
     <div ref="viewport" class="viewport" />
-    <div class="combat-top"><div><b>NOVA <em> / 废弃基地</em></b><small>{{ state.connection }}</small></div><div class="timer">{{ Math.floor(state.seconds / 60) }}:{{ String(state.seconds % 60).padStart(2, '0') }}</div><div>{{ state.kills }} / {{ state.total }} 已清除 <small>{{ state.fps }} FPS</small></div></div>
-    <div v-if="state.active" class="reticle" :class="{ reloading: state.reloading }" :style="{ '--gap': `max(4px, ${state.spread * 65.16}vh)` }" aria-hidden="true"><i class="top" /><i class="right" /><i class="bottom" /><i class="left" /><span v-if="state.hit > 0" class="hit-marker">×</span></div>
+
+    <!-- Top-Center CS Tactical Scoreboard & Match Timer -->
+    <header class="hud-top">
+      <div class="hud-score">
+        <div class="team-cell friendly">
+          <span class="team-tag">CT</span>
+          <strong>{{ state.kills }}</strong>
+        </div>
+        <div class="timer-cell">
+          <span class="match-clock">{{ Math.floor(state.seconds / 60) }}:{{ String(state.seconds % 60).padStart(2, '0') }}</span>
+          <span class="map-tag">DUST ARENA</span>
+        </div>
+        <div class="team-cell hostile">
+          <strong>{{ Math.max(0, state.total - state.kills) }}</strong>
+          <span class="team-tag">TGT</span>
+        </div>
+      </div>
+      <div class="telemetry-strip">
+        <span>{{ state.fps }} FPS</span>
+        <span class="sep">|</span>
+        <span>{{ state.connection }}</span>
+      </div>
+    </header>
+
+    <!-- Dynamic Reticle -->
+    <div v-if="state.active" class="reticle" :class="{ reloading: state.reloading }" :style="{ '--gap': `max(4px, ${state.spread * 65.16}vh)` }" aria-hidden="true">
+      <i class="top" /><i class="right" /><i class="bottom" /><i class="left" />
+      <span v-if="state.hit > 0" class="hit-marker">×</span>
+    </div>
+
     <div v-if="state.hurt > 0" class="damage" />
-    <div class="combat-bottom"><div><small>生命值</small><strong :class="{ critical: state.health <= 30 }">{{ state.health }} <em>HP</em></strong><div class="health-track"><i :style="{ width: state.health + '%' }" /></div></div><div class="combat-message">{{ state.reloading ? '正在更换弹匣…' : state.message }}<div v-if="state.reloading" class="reload-track"><i :style="{ width: state.reloadProgress * 100 + '%' }" /></div></div><div><small>M4A1 / 无镜肩射</small><strong>{{ state.ammo }} <em>/ {{ state.reserve }}</em></strong></div></div>
-    <div v-show="!state.active" class="training-overlay">
-      <section class="skin-panel"><div ref="skinPreview" class="skin-preview" /><div class="skin-info"><span class="eyebrow">OPERATOR / 干员装束</span><h2>{{ skins[skin] }}</h2><p>蒙面战术干员 · 防弹背心与护膝</p><div class="skin-options"><button v-for="(name, index) in skins" :key="name" :class="{ selected: skin === index }" @click="selectSkin(index)">{{ name }}</button></div></div></section>
-      <section class="training-menu">
-        <span class="eyebrow">NOVA / COMBAT OPERATION</span>
-        <h1>{{ state.result || (state.started ? '行动已暂停' : '进入交战区') }}</h1>
-        <p>{{ state.result ? `击杀 ${state.kills} / ${state.total} · 剩余生命 ${state.health}` : '在 120 秒内清除 5 名敌人。利用掩体，停步短点射，向下压枪控制连射。' }}</p>
-        <div class="controls"><span><kbd>W A S D</kbd> 移动</span><span><kbd>鼠标</kbd> 转动视角</span><span><kbd>左键</kbd> 按住连射</span><span><kbd>右键</kbd> M4 无开镜功能</span><span><kbd>R</kbd> 换弹</span><span><kbd>Shift</kbd> 按住慢走</span><span><kbd>Space</kbd> 跳跃</span><span><kbd>Esc</kbd> 暂停</span></div>
-        <p v-if="failure || state.loadError" role="alert">{{ failure || state.loadError }}</p>
-        <button class="deploy" :disabled="!!failure || state.loading || !!state.loadError" @click="game?.start()">{{ state.loading ? '正在加载地图与人物…' : state.result ? '再来一局' : state.started ? '继续行动' : '开始行动' }} <span>→</span></button>
-        <div class="menu-options"><label>画质 <select v-model="quality" @change="game?.quality(quality)"><option value="auto">自动</option><option value="low">流畅</option><option value="balanced">均衡</option><option value="high">清晰</option></select></label><button @click="game?.reconnect()" :disabled="state.loading">重新连接</button><button @click="toggleMute">{{ muted ? '声音：关闭' : '声音：开启' }}</button></div>
-        <small>渲染比例 {{ state.renderScale }}% · 场景 {{ Math.round(state.triangles / 1000) }} 千三角面</small><small>点击开始后锁定鼠标并启用声音，Esc 暂停。联机同步玩家位置，AI 战斗独立结算。</small>
-      <details class="asset-credits"><summary>模型作者与许可</summary><p>战术人物：DanlyVostok；动作源骨骼：BAMEN；M4A1：Firewarden3D；手臂：DJMaesen；持枪骨骼：ccransh。CC BY 4.0，动画另含 Quaternius CC0 / 100STYLE CC BY 4.0。</p><a href="/vendor/tactical/CREDITS.txt" target="_blank" rel="noopener">完整来源、许可与修改说明</a></details></section>
+
+    <!-- Bottom Tactical HUD Bar -->
+    <footer class="hud-bottom">
+      <div class="hud-plate vitality" :class="{ critical: state.health <= 30 }">
+        <span class="vital-icon" aria-hidden="true">+</span>
+        <div class="vital-body">
+          <div class="vital-row">
+            <strong>{{ state.health }}</strong>
+            <span class="unit">HP</span>
+          </div>
+          <div class="bar-track"><i :style="{ width: state.health + '%' }" /></div>
+        </div>
+      </div>
+
+      <div v-if="state.reloading || state.message" class="hud-callout">
+        <span>{{ state.reloading ? 'RELOADING M4A1...' : state.message }}</span>
+        <div v-if="state.reloading" class="reload-track"><i :style="{ width: state.reloadProgress * 100 + '%' }" /></div>
+      </div>
+
+      <div class="hud-plate weapon" :class="{ low: state.ammo <= 8 }">
+        <div class="weapon-meta">
+          <span class="weapon-name">M4A1</span>
+          <span class="weapon-cal">5.56 NATO</span>
+        </div>
+        <div class="ammo-row">
+          <strong>{{ state.ammo }}</strong>
+          <span class="reserve">/ {{ state.reserve }}</span>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Utilitarian CS-Style Deploy / Pause Overlay -->
+    <div v-show="!state.active" class="menu-backdrop">
+      <div class="menu-shell">
+        <aside class="operator-card">
+          <div class="card-header">
+            <span class="kicker">LOADOUT // OPERATOR</span>
+            <span class="badge">CT UNIT</span>
+          </div>
+          <div ref="skinPreview" class="skin-preview" />
+          <div class="operator-footer">
+            <div class="operator-title">
+              <h2>{{ skins[skin] }}</h2>
+              <p>防弹战术背心 · M4A1 无镜步枪</p>
+            </div>
+            <div class="skin-options">
+              <button v-for="(name, index) in skins" :key="name" :class="{ selected: skin === index }" @click="selectSkin(index)">{{ name }}</button>
+            </div>
+          </div>
+        </aside>
+
+        <section class="briefing-card">
+          <div class="card-header">
+            <span class="kicker">NOVA TACTICAL // DUST ARENA</span>
+            <span class="net-pill">{{ state.connection }}</span>
+          </div>
+
+          <div class="briefing-hero">
+            <h1>{{ state.result || (state.started ? 'MATCH PAUSED' : 'TACTICAL DEPLOY') }}</h1>
+            <p class="briefing-sub">
+              {{ state.result ? `击杀 ${state.kills} / ${state.total} · 剩余生命 ${state.health} HP` : '120 秒内清除 5 名敌方目标。利用掩体短停点射，连射注意压枪控制散布。' }}
+            </p>
+          </div>
+
+          <div class="keybind-grid">
+            <div><kbd>W A S D</kbd><span>移动</span></div>
+            <div><kbd>MOUSE</kbd><span>瞄准视角</span></div>
+            <div><kbd>LMB</kbd><span>射击 / 连射</span></div>
+            <div><kbd>R</kbd><span>更换弹匣</span></div>
+            <div><kbd>SHIFT</kbd><span>静步慢走</span></div>
+            <div><kbd>SPACE</kbd><span>跳跃</span></div>
+            <div><kbd>ESC</kbd><span>暂停菜单</span></div>
+            <div><kbd>RMB</kbd><span>肩射提示</span></div>
+          </div>
+
+          <p v-if="failure || state.loadError" class="alert-box" role="alert">{{ failure || state.loadError }}</p>
+
+          <button class="deploy-btn" :disabled="!!failure || state.loading || !!state.loadError" @click="game?.start()">
+            <span>{{ state.loading ? 'LOADING ARENA & ASSETS...' : state.result ? 'PLAY AGAIN' : state.started ? 'RESUME MATCH' : 'DEPLOY TO ARENA' }}</span>
+            <span class="arrow">→</span>
+          </button>
+
+          <div class="settings-bar">
+            <label class="setting-field">
+              <span>画质</span>
+              <select v-model="quality" @change="game?.quality(quality)">
+                <option value="auto">自动</option>
+                <option value="low">流畅</option>
+                <option value="balanced">均衡</option>
+                <option value="high">清晰</option>
+              </select>
+            </label>
+            <div class="setting-actions">
+              <button @click="game?.reconnect()" :disabled="state.loading">重新连接</button>
+              <button @click="toggleMute">{{ muted ? '声音：关闭' : '声音：开启' }}</button>
+            </div>
+          </div>
+
+          <div class="briefing-foot">
+            <span>渲染比例 {{ state.renderScale }}% · {{ Math.round(state.triangles / 1000) }}K 三角面</span>
+            <details class="asset-credits">
+              <summary>模型来源与许可</summary>
+              <p>战术人物：DanlyVostok；动作源：BAMEN / Quaternius / 100STYLE；M4A1：Firewarden3D；手臂：DJMaesen；骨骼：ccransh。</p>
+              <a href="/vendor/tactical/CREDITS.txt" target="_blank" rel="noopener">完整许可说明</a>
+            </details>
+          </div>
+        </section>
+      </div>
     </div>
   </main>
 </template>
+
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { createCombat, type CombatState } from '../game/combat'
 import { operatorSkins } from '../game/skins'
 
 const quality = ref('auto')
-const viewport = ref<HTMLDivElement>(), muted = ref(false), failure = ref('')
-const state = reactive<CombatState>({ triangles: 0, renderScale: 100, connection: '等待地图加载', loading: true, loadError: '', health: 100, ammo: 30, reserve: 120, kills: 0, total: 5, seconds: 120, active: false, started: false, result: '', reloading: false, spread: .0015, reloadProgress: 0, hit: 0, hurt: 0, fps: 0, message: '' })
-const skinPreview = ref<HTMLDivElement>(), skin = ref(0)
-const skins = operatorSkins.map(skin => skin.name)
+const viewport = ref<HTMLDivElement>()
+const muted = ref(false)
+const failure = ref('')
+const state = reactive<CombatState>({
+  triangles: 0,
+  renderScale: 100,
+  connection: '等待加载',
+  loading: true,
+  loadError: '',
+  health: 100,
+  ammo: 30,
+  reserve: 120,
+  kills: 0,
+  total: 5,
+  seconds: 120,
+  active: false,
+  started: false,
+  result: '',
+  reloading: false,
+  spread: .0015,
+  reloadProgress: 0,
+  hit: 0,
+  hurt: 0,
+  fps: 0,
+  message: '',
+})
+const skinPreview = ref<HTMLDivElement>()
+const skin = ref(0)
+const skins = operatorSkins.map(item => item.name)
 function selectSkin(index: number) { skin.value = index; game?.skin(index) }
 let game: ReturnType<typeof createCombat> | undefined
 function toggleMute() { muted.value = !muted.value; game?.mute(muted.value) }
-onMounted(() => { try { game = createCombat(viewport.value!, state); game.preview(skinPreview.value!) } catch (error) { failure.value = `无法初始化 3D 场景：${error instanceof Error ? error.message : String(error)}` } })
+onMounted(() => {
+  try {
+    game = createCombat(viewport.value!, state)
+    game.preview(skinPreview.value!)
+  } catch (error) {
+    failure.value = `无法初始化 3D 场景：${error instanceof Error ? error.message : String(error)}`
+  }
+})
 onUnmounted(() => game?.dispose())
 </script>
+
 <style scoped>
-.training,.viewport { position: absolute; inset: 0; } .training { color: #f3f4e9; font-family: system-ui,sans-serif; background: #182327; }
-.combat-top,.combat-bottom { position: absolute; left: 32px; right: 32px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; text-shadow: 0 2px 8px #000; }
-.combat-top { top: 24px; } .combat-top b { letter-spacing: .18em; } em { font-style: normal; font-size: 14px; color: #c7cbbd; } small { display: block; color: #bfc8c6; font-size: 12px; margin-top: 7px; } .timer { font-size: 30px; font-variant-numeric: tabular-nums; background: #182327bd; padding: 8px 24px; border-top: 2px solid #d8b96d; }
-.combat-bottom { bottom: 30px; align-items: end; } strong { font-size: 42px; font-weight: 600; font-variant-numeric: tabular-nums; } .critical { color: #ff776b; } .health-track { width: 150px; height: 4px; background: #ffffff30; } .health-track i { display: block; height: 100%; background: #c8dc98; } .combat-message { padding: 10px; font-size: 14px; }
-.reticle { position: absolute; top: 50%; left: 50%; width: 0; height: 0; pointer-events: none; color: #b8ed8b; }
-.reticle i { position: absolute; display: block; background: currentColor; box-shadow: 0 0 0 1px #0009; }
-.reticle .top,.reticle .bottom { width: 2px; height: 7px; left: -1px; }
-.reticle .left,.reticle .right { width: 7px; height: 2px; top: -1px; }
-.reticle .top { bottom: var(--gap); } .reticle .bottom { top: var(--gap); } .reticle .left { right: var(--gap); } .reticle .right { left: var(--gap); }
-.reticle.reloading i { opacity: .3; } .hit-marker { position: absolute; transform: translate(-50%,-50%); color: #ffcf68; font: 30px monospace; text-shadow: 0 0 3px black; }
-.reload-track { height: 2px; margin-top: 8px; background: #ffffff25; }.reload-track i { display: block; height: 100%; background: #d5bc7b; }
- .damage { position: absolute; inset: 0; box-shadow: inset 0 0 120px #d22626a0; pointer-events: none; }
-.training-overlay { position: absolute; inset: 0; display: flex; justify-content: center; align-items: center; gap: 20px; background: #0a141caa; backdrop-filter: blur(5px); padding: 20px; overflow: auto; }.training-menu { width: min(520px,100%); padding: 32px; background: #142128f2; border: 1px solid #73838855; border-top: 3px solid #cfb16c; box-shadow: 0 24px 90px #0006; }.eyebrow { font-size: 11px; letter-spacing: .24em; color: #d5ba79; } h1 { font-size: 38px; margin: 18px 0; letter-spacing: .04em; } p { color: #bfcbc8; line-height: 1.8; font-size: 14px; }.controls { display: grid; grid-template-columns: 1fr 1fr; gap: 15px 12px; margin: 26px 0; font-size: 12px; color: #b9c5c5; } kbd { color: #f1f0df; border: 1px solid #72808070; padding: 3px 6px; border-radius: 3px; margin-right: 5px; }.deploy { width: 100%; padding: 15px 18px; color: #1c2728; background: #d5bc7b; border: 0; font-weight: 700; text-align: left; }.deploy span { float: right; }.menu-options { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font-size: 12px; justify-content: space-between; margin: 18px 0; }.menu-options button { background: transparent; border-color: #60737866; font-size: 12px; }.training-menu>small { line-height: 1.7; font-size: 11px; }
-.asset-credits { margin-top: 12px; font-size: 11px; color: #a5b9bf; } .asset-credits p { font-size: 11px; } .asset-credits a { color: #d5ba79; }
-.skin-panel { width: 320px; background: #1c2d35; border: 1px solid #73838855; } .skin-preview { height: 400px; } .skin-info { padding: 20px; } .skin-info h2 { margin: 10px 0; font-size: 24px; } .skin-info p { font-size: 11px; } .skin-options { display: flex; gap: 5px; } .skin-options button { font-size: 11px; padding: 7px; background: #243c46; } .skin-options .selected { border-color: #d5ba79; color: #e6cc8b; }
-@media(max-width:850px) { .training-overlay { align-items: flex-start; flex-wrap: wrap; } .skin-panel { width: min(520px,100%); display: flex; } .skin-preview { height: 180px; width: 140px; flex-shrink: 0; } .skin-info { padding: 15px; } }
-@media(max-width:600px) { .combat-top,.combat-bottom { left: 15px; right: 15px; }.combat-message { display: none; }.training-menu { padding: 20px; } h1 { font-size: 28px; } }
+.training, .viewport { position: absolute; inset: 0; }
+.training { color: #edf1f5; background: #0d1014; }
+
+/* Top-Center CS Scoreboard */
+.hud-top {
+  position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  pointer-events: none;
+}
+.hud-score {
+  display: flex; align-items: stretch;
+  background: rgba(11, 14, 18, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.team-cell {
+  display: flex; align-items: center; gap: 8px; padding: 6px 14px;
+  font-variant-numeric: tabular-nums;
+}
+.team-cell.friendly { border-bottom: 2px solid #5fa2d6; }
+.team-cell.hostile { border-bottom: 2px solid #d99b38; }
+.team-cell strong { font-size: 20px; font-weight: 700; letter-spacing: .02em; }
+.team-tag { font-size: 10px; font-weight: 700; letter-spacing: .16em; color: #9aa7b4; }
+.timer-cell {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 4px 18px; border-left: 1px solid rgba(255, 255, 255, 0.1); border-right: 1px solid rgba(255, 255, 255, 0.1);
+}
+.match-clock { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: .04em; line-height: 1.1; }
+.map-tag { font-size: 9px; letter-spacing: .2em; color: #99a6b2; margin-top: 2px; }
+.telemetry-strip {
+  display: flex; gap: 8px; padding: 2px 10px;
+  font-size: 11px; color: rgba(226, 232, 238, 0.75); font-variant-numeric: tabular-nums;
+  background: rgba(11, 14, 18, 0.56);
+}
+.telemetry-strip .sep { opacity: .4; }
+
+/* Dynamic Crosshair */
+.reticle { position: absolute; top: 50%; left: 50%; width: 0; height: 0; pointer-events: none; color: #64ff64; }
+.reticle i { position: absolute; display: block; background: currentColor; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.82); }
+.reticle .top, .reticle .bottom { width: 2px; height: 7px; left: -1px; }
+.reticle .left, .reticle .right { width: 7px; height: 2px; top: -1px; }
+.reticle .top { bottom: var(--gap); }
+.reticle .bottom { top: var(--gap); }
+.reticle .left { right: var(--gap); }
+.reticle .right { left: var(--gap); }
+.reticle.reloading i { opacity: .28; }
+.hit-marker { position: absolute; transform: translate(-50%, -50%); color: #ffcf56; font: 700 26px monospace; text-shadow: 0 0 3px #000; }
+
+.damage { position: absolute; inset: 0; box-shadow: inset 0 0 110px rgba(210, 32, 32, 0.65); pointer-events: none; }
+
+/* Bottom HUD Bar */
+.hud-bottom {
+  position: absolute; left: 24px; right: 24px; bottom: 22px;
+  display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
+  pointer-events: none;
+}
+.hud-plate {
+  background: rgba(11, 14, 18, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 10px 16px;
+  font-variant-numeric: tabular-nums;
+}
+.vitality { display: flex; align-items: center; gap: 12px; min-width: 176px; border-left: 3px solid #63b572; }
+.vitality.critical { border-left-color: #e24c45; }
+.vitality.critical strong { color: #ff6961; }
+.vital-icon { font-size: 24px; font-weight: 800; color: #c7d1db; line-height: 1; }
+.vital-body { flex: 1; }
+.vital-row { display: flex; align-items: baseline; gap: 6px; }
+.vital-row strong { font-size: 34px; font-weight: 700; line-height: 1; }
+.unit { font-size: 11px; font-weight: 700; letter-spacing: .12em; color: #8f9ba7; }
+.bar-track { height: 4px; margin-top: 7px; background: rgba(255, 255, 255, 0.14); }
+.bar-track i { display: block; height: 100%; background: #d8e4ee; transition: width .12s linear; }
+.vitality.critical .bar-track i { background: #e24c45; }
+
+.hud-callout {
+  background: rgba(11, 14, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 7px 14px; font-size: 12px; letter-spacing: .06em; color: #dce3ea;
+  min-width: 180px; text-align: center;
+}
+.reload-track { height: 3px; margin-top: 6px; background: rgba(255, 255, 255, 0.16); }
+.reload-track i { display: block; height: 100%; background: #e0b04f; }
+
+.weapon { display: flex; flex-direction: column; align-items: flex-end; min-width: 176px; border-right: 3px solid #d9a441; }
+.weapon.low strong { color: #ff8b6b; }
+.weapon-meta { display: flex; gap: 8px; font-size: 10px; font-weight: 700; letter-spacing: .14em; color: #95a2ae; margin-bottom: 4px; }
+.ammo-row { display: flex; align-items: baseline; gap: 6px; }
+.ammo-row strong { font-size: 34px; font-weight: 700; line-height: 1; }
+.reserve { font-size: 15px; color: #8e9ba8; }
+
+/* Utilitarian CS-Style Overlay Menu */
+.menu-backdrop {
+  position: absolute; inset: 0;
+  display: flex; justify-content: center; align-items: center;
+  padding: 20px; overflow: auto;
+  background: rgba(8, 11, 15, 0.74);
+}
+.menu-shell {
+  display: grid; grid-template-columns: 310px minmax(0, 520px); gap: 16px;
+  max-width: 100%;
+}
+.operator-card, .briefing-card {
+  background: #12161c;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex; flex-direction: column;
+}
+.card-header {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 10px 16px;
+  background: #0d1116;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+.kicker { font-size: 10px; font-weight: 700; letter-spacing: .2em; color: #9aa7b5; }
+.badge { font-size: 10px; font-weight: 700; letter-spacing: .14em; color: #5fa2d6; }
+.net-pill { font-size: 11px; color: #aab7c4; }
+
+.skin-preview { height: 360px; background: radial-gradient(circle at 50% 35%, #222a33, #11151b 75%); }
+.operator-footer { padding: 14px 16px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.operator-title h2 { margin: 0 0 4px; font-size: 19px; font-weight: 700; }
+.operator-title p { margin: 0 0 12px; font-size: 12px; color: #8c98a5; }
+.skin-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.skin-options button { font-size: 11px; padding: 7px 4px; background: #181e26; }
+.skin-options .selected { border-color: #d9a441; color: #f4cc77; background: #222019; }
+
+.briefing-hero { padding: 22px 24px 14px; }
+.briefing-hero h1 { margin: 0 0 8px; font-size: 30px; font-weight: 800; letter-spacing: .04em; }
+.briefing-sub { margin: 0; font-size: 13px; line-height: 1.65; color: #aeb9c4; }
+
+.keybind-grid {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 16px;
+  margin: 4px 24px 18px; padding: 14px;
+  background: #0e1217; border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px; color: #b7c2cd;
+}
+.keybind-grid > div { display: flex; align-items: center; gap: 8px; }
+kbd {
+  display: inline-block; min-width: 56px; text-align: center;
+  padding: 2px 6px; font-size: 10px; font-weight: 700; letter-spacing: .06em;
+  color: #edf1f5; background: #1a2028; border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 2px;
+}
+
+.alert-box {
+  margin: 0 24px 14px; padding: 10px 12px;
+  background: rgba(190, 48, 42, 0.18); border: 1px solid rgba(226, 76, 69, 0.5);
+  color: #ffb8b3; font-size: 12px;
+}
+
+.deploy-btn {
+  margin: 0 24px; padding: 14px 18px;
+  display: flex; justify-content: space-between; align-items: center;
+  background: #d9a441; color: #0e1216; border: 0;
+  font-size: 14px; font-weight: 800; letter-spacing: .12em;
+}
+.deploy-btn:hover:not(:disabled) { background: #e6b454; }
+.deploy-btn .arrow { font-size: 18px; line-height: 1; }
+
+.settings-bar {
+  margin: 16px 24px 0; padding: 12px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+  font-size: 12px;
+}
+.setting-field { display: flex; align-items: center; gap: 8px; color: #a7b4c0; }
+.setting-actions { display: flex; gap: 8px; }
+
+.briefing-foot {
+  margin-top: auto; padding: 12px 24px 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px; color: #7e8b98; display: flex; flex-direction: column; gap: 8px;
+}
+.asset-credits summary { cursor: pointer; color: #95a4b2; }
+.asset-credits p { margin: 6px 0; line-height: 1.5; }
+.asset-credits a { color: #d9a441; }
+
+@media (max-width: 860px) {
+  .menu-shell { grid-template-columns: 1fr; width: min(520px, 100%); }
+  .skin-preview { height: 210px; }
+}
+@media (max-width: 600px) {
+  .hud-bottom { left: 12px; right: 12px; bottom: 12px; }
+  .hud-callout { display: none; }
+  .vitality, .weapon { min-width: 130px; padding: 8px 12px; }
+  .vital-row strong, .ammo-row strong { font-size: 26px; }
+}
 </style>
