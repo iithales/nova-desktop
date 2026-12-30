@@ -181,6 +181,9 @@
               </select>
             </label>
             <div class="setting-actions">
+              <button :class="{ 'toggle-on': postFx && quality !== 'low' }" :disabled="quality === 'low'" @click="togglePostFx">
+                后处理：{{ postFx && quality !== 'low' ? '开' : '关' }}
+              </button>
               <button @click="game?.reconnect()" :disabled="state.loading">重新连接</button>
               <button @click="toggleMute">{{ muted ? '声音：关闭' : '声音：开启' }}</button>
             </div>
@@ -231,6 +234,7 @@ import { DEFAULT_MAP_ID, MAPS, type MapId } from '../game/maps'
 import { operatorSkins } from '../game/skins'
 
 const quality = ref('auto')
+const postFx = ref(true)
 const maps = MAPS
 const selectedMap = ref<MapId>(DEFAULT_MAP_ID)
 const viewport = ref<HTMLDivElement>()
@@ -295,6 +299,7 @@ const skins = operatorSkins.map(item => item.name)
 function selectSkin(index: number) { skin.value = index; game?.skin(index) }
 let game: ReturnType<typeof createCombat> | undefined
 function toggleMute() { muted.value = !muted.value; game?.mute(muted.value) }
+function togglePostFx() { postFx.value = !postFx.value; game?.postProcess(postFx.value) }
 onMounted(() => {
   try {
     game = createCombat(viewport.value!, state)
@@ -521,6 +526,7 @@ kbd {
 }
 .setting-field { display: flex; align-items: center; gap: 8px; color: #a7b4c0; }
 .setting-actions { display: flex; gap: 8px; }
+.setting-actions button.toggle-on { border-color: #d9a441; color: #f4cc77; background: #222019; }
 .crosshair-bar {
   margin: 0 24px; padding: 10px 0 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);

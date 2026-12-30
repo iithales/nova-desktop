@@ -5,6 +5,7 @@ import { createImpacts } from './impacts'
 import { createImpactParticles } from './particles'
 import { createTracers } from './tracers'
 import { createTacticalRadar, type RadarContact } from './radar'
+import { createPostProcess } from './postprocess'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
@@ -40,6 +41,8 @@ export interface CombatState {
 type Enemy = { name: string; root: T.Group; health: number; cooldown: number; spotted: number; fireFlash: number; operator: Operator; home: T.Vector3; path: T.Vector3[]; pathTimer: number }
 export function createCombat(host: HTMLElement, state: CombatState) {
   const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+  const postProcess = createPostProcess(renderer)
+  let postProcessEnabled = true
   const dpr = () => Math.max(1, window.devicePixelRatio || 1)
   const targetPixelRatio = (preset: string) => {
     const ratio = dpr()
@@ -306,13 +309,29 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       peer.operator.update(dt, t.animation !== 'idle')
     }
     // Static map nodes have matrixAutoUpdate disabled; camera and animated actors still need world matrices each frame.
-    if (state.active || backgroundDirty) { sky.update(camera.position); updateSunShadowFocus(camera.position); scene.updateMatrixWorld(); renderer.render(scene, camera); backgroundDirty = false; state.triangles = renderer.info.render.triangles }
-    if (viewmodel && state.active) {
-      invCamQuat.copy(camera.quaternion).invert()
-      localSunDir.copy(sunOffset).normalize().applyQuaternion(invCamQuat)
-      weaponLight.position.copy(localSunDir).multiplyScalar(4)
-      weaponRim.position.copy(localSunDir).multiplyScalar(-3).add(new T.Vector3(0, 1.5, 0))
-      renderer.autoClear = false; renderer.clearDepth(); renderer.render(weaponScene, weaponCamera); renderer.autoClear = true
+    const shouldRenderScene = state.active || backgroundDirty
+    const shouldRenderWeapon = !!(viewmodel && state.active)
+    if (shouldRenderScene || shouldRenderWeapon) {
+      const drawWorld = () => {
+        if (shouldRenderScene) {
+          sky.update(camera.position); updateSunShadowFocus(camera.position); scene.updateMatrixWorld()
+          renderer.render(scene, camera)
+          backgroundDirty = false; state.triangles = renderer.info.render.triangles
+        }
+        if (shouldRenderWeapon) {
+          invCamQuat.copy(camera.quaternion).invert()
+          localSunDir.copy(sunOffset).normalize().applyQuaternion(invCamQuat)
+          weaponLight.position.copy(localSunDir).multiplyScalar(4)
+          weaponRim.position.copy(localSunDir).multiplyScalar(-3).add(new T.Vector3(0, 1.5, 0))
+          renderer.autoClear = false; renderer.clearDepth(); renderer.render(weaponScene, weaponCamera); renderer.autoClear = true
+        }
+      }
+      if (postProcessEnabled && quality !== 'low') {
+        postProcess.setSize(host.clientWidth, host.clientHeight, renderScale)
+        postProcess.render(drawWorld)
+      } else {
+        drawWorld()
+      }
     }
     if (tacticalRadar && state.active) {
       radarElapsed += dt
@@ -349,6 +368,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     camera.aspect = host.clientWidth / host.clientHeight; camera.updateProjectionMatrix()
     weaponCamera.aspect = camera.aspect; weaponCamera.updateProjectionMatrix()
     renderer.setSize(host.clientWidth, host.clientHeight)
+    postProcess.setSize(host.clientWidth, host.clientHeight, renderScale)
   }
   const lock = () => {
     if (document.pointerLockElement === renderer.domElement) state.active = true
@@ -481,10 +501,12 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       quality = value; slowSeconds = fastSeconds = 0
       renderScale = targetPixelRatio(value)
       renderer.setPixelRatio(renderScale)
+      postProcess.setSize(host.clientWidth, host.clientHeight, renderScale)
       configureShadows(value)
       state.renderScale = Math.round(renderScale * 100)
       backgroundDirty = true
     },
+    postProcess(enabled: boolean) { postProcessEnabled = enabled; backgroundDirty = true },
     preview(element: HTMLElement) { previewRenderer = new T.WebGLRenderer({ antialias: true }); previewRenderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); previewRenderer.outputEncoding = T.sRGBEncoding; previewRenderer.toneMapping = T.ACESFilmicToneMapping; previewRenderer.domElement.style.cssText = 'width:100%;height:100%;display:block'; element.appendChild(previewRenderer.domElement) },
     radar(canvas: HTMLCanvasElement) { tacticalRadar?.dispose(); tacticalRadar = createTacticalRadar(canvas); if (world) tacticalRadar.setWorld(world.cells) },
     skin(index: number) { skinIndex = index; previewOperator?.setSkin(index); viewmodel?.setSkin(index) },
@@ -494,7 +516,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       window.removeEventListener('resize', resize); window.removeEventListener('blur', blur); document.removeEventListener('pointerlockchange', lock)
       window.removeEventListener('mousemove', move); window.removeEventListener('mousedown', down); window.removeEventListener('mouseup', up)
       window.removeEventListener('keydown', keydown); window.removeEventListener('keyup', keyup); host.removeEventListener('contextmenu', context)
-      previewRenderer?.dispose(); previewRenderer?.domElement.remove(); tacticalRadar?.dispose(); enemies.forEach(e => e.operator.dispose()); previewOperator?.dispose(); unmountWorld(); draco.dispose(); sky.dispose(); environment?.dispose(); disposeAssets(); viewmodel?.dispose(); renderer.dispose(); renderer.domElement.remove()
+      previewRenderer?.dispose(); previewRenderer?.domElement.remove(); tacticalRadar?.dispose(); postProcess.dispose(); enemies.forEach(e => e.operator.dispose()); previewOperator?.dispose(); unmountWorld(); draco.dispose(); sky.dispose(); environment?.dispose(); disposeAssets(); viewmodel?.dispose(); renderer.dispose(); renderer.domElement.remove()
     },
   }
 }
