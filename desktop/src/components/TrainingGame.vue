@@ -125,7 +125,11 @@
           <div class="operator-footer">
             <div class="operator-title">
               <h2>{{ skins[skin] }}</h2>
-              <p>防弹战术背心 · M4A1 无镜步枪</p>
+              <p>{{ operatorKind === 'swat' ? 'SWAT 护甲特警 · 头盔护目镜' : '蒙面战术干员 · 防弹背心与护膝' }}</p>
+            </div>
+            <div class="model-options">
+              <button :class="{ selected: operatorKind === 'swat' }" :disabled="state.loading" @click="selectOperator('swat')">SWAT 特警</button>
+              <button :class="{ selected: operatorKind === 'masked' }" :disabled="state.loading" @click="selectOperator('masked')">蒙面干员</button>
             </div>
             <div class="skin-options">
               <button v-for="(name, index) in skins" :key="name" :class="{ selected: skin === index }" @click="selectSkin(index)">{{ name }}</button>
@@ -295,8 +299,10 @@ const state = reactive<CombatState>({
 const skinPreview = ref<HTMLDivElement>()
 const radarCanvas = ref<HTMLCanvasElement>()
 const skin = ref(0)
+const operatorKind = ref<'swat' | 'masked'>('swat')
 const skins = operatorSkins.map(item => item.name)
 function selectSkin(index: number) { skin.value = index; game?.skin(index) }
+function selectOperator(kind: 'swat' | 'masked') { operatorKind.value = kind; game?.operatorModel(kind) }
 let game: ReturnType<typeof createCombat> | undefined
 function toggleMute() { muted.value = !muted.value; game?.mute(muted.value) }
 function togglePostFx() { postFx.value = !postFx.value; game?.postProcess(postFx.value) }
@@ -481,6 +487,9 @@ onUnmounted(() => game?.dispose())
 .operator-footer { padding: 14px 16px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
 .operator-title h2 { margin: 0 0 4px; font-size: 19px; font-weight: 700; }
 .operator-title p { margin: 0 0 12px; font-size: 12px; color: #8c98a5; }
+.model-options { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 6px; }
+.model-options button { font-size: 11px; padding: 6px 4px; background: #141920; }
+.model-options .selected { border-color: #5fa2d6; color: #9fd0f5; background: #16222e; }
 .skin-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .skin-options button { font-size: 11px; padding: 7px 4px; background: #181e26; }
 .skin-options .selected { border-color: #d9a441; color: #f4cc77; background: #222019; }

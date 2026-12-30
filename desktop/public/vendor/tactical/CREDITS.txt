@@ -21,7 +21,12 @@ FPS AK-74M Animations (rig / grip source): ccransh
 https://sketchfab.com/3d-models/fps-ak-74m-animations-94be8385c402474cacd39bc096c6ca14
 License: CC BY 4.0
 
-Active character mesh: Military Tactical Suit Lowpoly/Gameready by DanlyVostok
+Active character meshes:
+1) Default SWAT Operator: Soldier.glb (Vanguard) from Three.js official examples (Mixamo)
+https://github.com/mrdoob/three.js/blob/dev/examples/models/gltf/Soldier.glb
+Local file: soldier-swat.glb. Standard Mixamo skeleton with dark helmet visor and armored suit.
+
+2) Optional Masked Operator: Military Tactical Suit Lowpoly/Gameready by DanlyVostok
 https://sketchfab.com/3d-models/military-tactical-suit-lowpolygameready-ef698ce36b1545a78ce592dd3db4c7ed
 License: CC BY 4.0
 Local file: soldier-tactical.glb. Used for the menu preview, enemies and network players.

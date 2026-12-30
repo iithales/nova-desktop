@@ -107,6 +107,9 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   let assetsReady = false
   let environment: T.WebGLRenderTarget | undefined
   let world: GameWorld | undefined, previewOperator: Operator | undefined, skinIndex = 0
+  let operatorVariant: 'swat' | 'masked' = 'swat'
+  let operatorTemplates: Record<'swat' | 'masked', { body: T.Group; clips: T.AnimationClip[] }> | undefined
+  let activeWeaponTemplate: T.Group | undefined
   const loadedAssets: T.Object3D[] = []
   let network: ReturnType<typeof connectPlayers> | undefined
   const peers = new Map<string, { operator: Operator; target: PlayerState }>()
@@ -441,28 +444,42 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     state.loading = true; state.loadError = ''
     try {
       // allSettled keeps fulfilled assets available for cleanup if another load fails.
-      const results = await Promise.allSettled([gltf.loadAsync('/vendor/tactical/m4a1.glb'), gltf.loadAsync('/vendor/tactical/soldier-tactical.glb'), gltf.loadAsync('/vendor/tactical/soldier-animations.glb')])
+      const results = await Promise.allSettled([
+        gltf.loadAsync('/vendor/tactical/m4a1.glb'),
+        gltf.loadAsync('/vendor/tactical/soldier-swat.glb'),
+        gltf.loadAsync('/vendor/tactical/soldier-tactical.glb'),
+        gltf.loadAsync('/vendor/tactical/soldier-animations.glb'),
+      ])
       for (const result of results) if (result.status === 'fulfilled') loadedAssets.push('scene' in result.value ? result.value.scene : result.value)
       if (disposed) { disposeAssets(); return }
       const failure = results.find(r => r.status === 'rejected')
       if (failure?.status === 'rejected') throw failure.reason
-      const [rifleResult, bodyResult, animationResult] = results
-      if (rifleResult.status !== 'fulfilled' || bodyResult.status !== 'fulfilled' || animationResult.status !== 'fulfilled') return
-      const rifleAsset = rifleResult.value, body = bodyResult.value.scene
-      prepareTacticalAsset(body); prepareTacticalAsset(rifleAsset.scene)
+      const [rifleResult, swatResult, maskedResult, animationResult] = results
+      if (rifleResult.status !== 'fulfilled' || swatResult.status !== 'fulfilled' || maskedResult.status !== 'fulfilled' || animationResult.status !== 'fulfilled') return
+      const rifleAsset = rifleResult.value, swatBody = swatResult.value.scene, maskedBody = maskedResult.value.scene
+      prepareTacticalAsset(swatBody); prepareTacticalAsset(maskedBody); prepareTacticalAsset(rifleAsset.scene)
       const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
-      for (const asset of [body, rifleAsset.scene]) asset.traverse(object => { if (object instanceof T.Mesh) for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+      for (const asset of [swatBody, maskedBody, rifleAsset.scene]) asset.traverse(object => { if (object instanceof T.Mesh) for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         for (const value of Object.values(material)) if (value instanceof T.Texture) { value.anisotropy = anisotropy; value.needsUpdate = true }
       } })
-      const clips = retargetOperatorAnimations(animationResult.value.scene, body, animationResult.value.animations)
+      operatorTemplates = {
+        swat: { body: swatBody, clips: retargetOperatorAnimations(animationResult.value.scene, swatBody, animationResult.value.animations) },
+        masked: { body: maskedBody, clips: retargetOperatorAnimations(animationResult.value.scene, maskedBody, animationResult.value.animations) },
+      }
+      activeWeaponTemplate = rifleAsset.scene
+      const currentTemplate = () => operatorTemplates![operatorVariant]
       await mountMap(currentMapId)
       if (disposed || !world) return
       for (const [index, position] of world.enemySpawns.entries()) {
-        const operator = createOperator(body, clips, rifleAsset.scene, 2)
+        const tpl = currentTemplate()
+        const operator = createOperator(tpl.body, tpl.clips, activeWeaponTemplate, 2)
         operator.root.position.copy(position); operator.root.traverse(o => { o.userData.enemyIndex = index }); scene.add(operator.root)
         enemies.push({ name: `BOT 0${index + 1}`, root: operator.root, operator, home: position.clone(), health: 100, cooldown: 2.5, spotted: 0, fireFlash: 0, path: [], pathTimer: 0 })
       }
-      previewOperator = createOperator(body, clips, rifleAsset.scene, skinIndex); preview.add(previewOperator.root)
+      {
+        const tpl = currentTemplate()
+        previewOperator = createOperator(tpl.body, tpl.clips, activeWeaponTemplate, skinIndex); preview.add(previewOperator.root)
+      }
       viewmodel = createTacticalViewmodel(rifleAsset.scene, skinIndex); weaponCamera.add(viewmodel.root)
       const hdr = await new RGBELoader().loadAsync('/env.hdr')
       if (disposed) { hdr.dispose(); return }
@@ -480,7 +497,12 @@ export function createCombat(host: HTMLElement, state: CombatState) {
         for (const [id, player] of Object.entries(players)) {
           if (id === self || !player) continue
           let peer = peers.get(id)
-          if (!peer) { const operator = createOperator(body, clips, rifleAsset.scene, 1); operator.root.position.set(player.x / 200, player.y / 200, player.z / 200); scene.add(operator.root); peer = { operator, target: player }; peers.set(id, peer) }
+          if (!peer) {
+            const tpl = currentTemplate()
+            const operator = createOperator(tpl.body, tpl.clips, activeWeaponTemplate!, 1)
+            operator.root.position.set(player.x / 200, player.y / 200, player.z / 200); scene.add(operator.root)
+            peer = { operator, target: player }; peers.set(id, peer)
+          }
           peer.target = player
         }
       }, status => state.connection = status)
@@ -510,6 +532,33 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     preview(element: HTMLElement) { previewRenderer = new T.WebGLRenderer({ antialias: true }); previewRenderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); previewRenderer.outputEncoding = T.sRGBEncoding; previewRenderer.toneMapping = T.ACESFilmicToneMapping; previewRenderer.domElement.style.cssText = 'width:100%;height:100%;display:block'; element.appendChild(previewRenderer.domElement) },
     radar(canvas: HTMLCanvasElement) { tacticalRadar?.dispose(); tacticalRadar = createTacticalRadar(canvas); if (world) tacticalRadar.setWorld(world.cells) },
     skin(index: number) { skinIndex = index; previewOperator?.setSkin(index); viewmodel?.setSkin(index) },
+    operatorModel(variant: 'swat' | 'masked') {
+      if (disposed || !operatorTemplates || !activeWeaponTemplate || operatorVariant === variant) return
+      operatorVariant = variant
+      const tpl = operatorTemplates[variant]
+      if (previewOperator) { preview.remove(previewOperator.root); previewOperator.dispose() }
+      previewOperator = createOperator(tpl.body, tpl.clips, activeWeaponTemplate, skinIndex)
+      preview.add(previewOperator.root)
+      enemies.forEach((enemy, index) => {
+        const pos = enemy.root.position.clone(), rotY = enemy.root.rotation.y, alive = enemy.health > 0
+        scene.remove(enemy.root); enemy.operator.dispose()
+        const nextOp = createOperator(tpl.body, tpl.clips, activeWeaponTemplate!, 2)
+        nextOp.root.position.copy(pos); nextOp.root.rotation.y = rotY
+        nextOp.root.traverse(o => { o.userData.enemyIndex = index })
+        if (!alive) nextOp.react('death')
+        scene.add(nextOp.root)
+        enemy.root = nextOp.root; enemy.operator = nextOp
+      })
+      for (const peer of peers.values()) {
+        const pos = peer.operator.root.position.clone(), rotY = peer.operator.root.rotation.y
+        scene.remove(peer.operator.root); peer.operator.dispose()
+        const nextOp = createOperator(tpl.body, tpl.clips, activeWeaponTemplate!, 1)
+        nextOp.root.position.copy(pos); nextOp.root.rotation.y = rotY
+        scene.add(nextOp.root)
+        peer.operator = nextOp
+      }
+      backgroundDirty = true
+    },
     mute(value: boolean) { audio.muted = value },
     dispose() {
       disposed = true; network?.dispose(); blur(); cancelAnimationFrame(frame); audio.dispose(); impacts.dispose(); particles.dispose(); tracers.dispose()

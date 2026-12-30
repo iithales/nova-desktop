@@ -87,6 +87,8 @@ const OPERATOR_PBR: Record<string, { metalness: number; roughness: number; envMa
   Mil_Suit_R5_Head: { metalness: 0, roughness: .96, envMapIntensity: .22 },
   GreenCap: { metalness: 0, roughness: .94, envMapIntensity: .28 },
   Mil_Suit_Pads__R5: { metalness: .08, roughness: .62, envMapIntensity: .5 },
+  VanguardBodyMat: { metalness: .16, roughness: .68, envMapIntensity: .58 },
+  Vanguard_VisorMat: { metalness: .28, roughness: .16, envMapIntensity: 1.15 },
 }
 
 export function createTacticalOperator(template: T.Group, clips: T.AnimationClip[], weaponTemplate: T.Group, skin = 0) {
@@ -170,7 +172,7 @@ export function createTacticalOperator(template: T.Group, clips: T.AnimationClip
     const palette = operatorSkin(index)
     for (const [source, material] of materials) {
       material.color.copy((source as T.MeshStandardMaterial).color)
-      const tint = ['Mil_Suit_R5', 'GreenCap'].includes(source.name) ? palette.uniformTint
+      const tint = ['Mil_Suit_R5', 'GreenCap', 'VanguardBodyMat'].includes(source.name) ? palette.uniformTint
         : ['Mil_Suit_R5_Puches', 'Mil_Suit_R5__Plate'].includes(source.name) ? palette.gearTint : undefined
       if (tint) material.color.multiply(new T.Color().setRGB(tint[0], tint[1], tint[2]))
     }

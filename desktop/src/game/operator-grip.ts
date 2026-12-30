@@ -31,7 +31,8 @@ export function createOperatorGrip(root: T.Group, weapon: T.Group) {
     for (const [finger, first] of [['Index', 5], ['Middle', 9], ['Ring', 13], ['Pinky', 17], ['Thumb', 20]] as const) {
       for (let joint = 1; joint <= 3; joint++) {
         const bone = root.getObjectByName(`mixamorig${side}Hand${finger}${joint}`)!
-        const child = bone.children.find(object => object instanceof T.Bone)!
+        const child = bone.children.find(object => object instanceof T.Bone) ?? bone.children[0]
+        if (!child) continue
         const n = first + joint - 1, name = `Bone_${suffix}${String(n).padStart(3, '0')}`
         const next = joint === 3 ? `${name}_end` : `Bone_${suffix}${String(n + 1).padStart(3, '0')}`
         const direction = sourcePosition(next).sub(sourcePosition(name))
