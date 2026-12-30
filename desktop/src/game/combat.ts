@@ -9,6 +9,7 @@ import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js'
 import { prepareWorld, type GameWorld } from './world'
 import { createTacticalOperator as createOperator, createTacticalViewmodel, prepareTacticalAsset } from './tactical'
 import { partitionMap } from './map-render'
+import { upgradeMapMaterials } from './map-materials'
 import { retargetOperatorAnimations } from './operator-rig'
 type Operator = ReturnType<typeof createOperator>
 import { connectPlayers } from './multiplayer'
@@ -250,10 +251,10 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       if (mapResult.status !== 'fulfilled' || rifleResult.status !== 'fulfilled' || bodyResult.status !== 'fulfilled' || animationResult.status !== 'fulfilled') return
       const map = mapResult.value, rifleAsset = rifleResult.value, body = bodyResult.value.scene
       prepareTacticalAsset(body); prepareTacticalAsset(rifleAsset.scene)
-      world = prepareWorld(map.scene); scene.add(world.root); player = createPlayerController(world); renderMap = partitionMap(world.root)
+      const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
+      world = prepareWorld(map.scene); upgradeMapMaterials(world.root, anisotropy); scene.add(world.root); player = createPlayerController(world); renderMap = partitionMap(world.root)
       // The map never moves: stop rebuilding its hierarchy's world matrices every frame.
       world.root.traverse(object => { object.matrixAutoUpdate = false })
-      const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
       for (const asset of [body, rifleAsset.scene]) asset.traverse(object => { if (object instanceof T.Mesh) for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         for (const value of Object.values(material)) if (value instanceof T.Texture) { value.anisotropy = anisotropy; value.needsUpdate = true }
       } })
