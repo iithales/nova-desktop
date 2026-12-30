@@ -225,7 +225,19 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
   const port = rig.getObjectByName('EjectionPort')!
   const casingGeometry = new T.CylinderGeometry(.0035, .0035, .019, 6), casingMaterial = new T.MeshStandardMaterial({ color: 0xb3974e, metalness: .75, roughness: .3 })
   const casings = Array.from({ length: 8 }, () => { const mesh = new T.Mesh(casingGeometry, casingMaterial); mesh.visible = false; root.add(mesh); return { mesh, velocity: new T.Vector3(), life: 0 } })
-  let casingIndex = 0
+  const smokePixels = new Uint8Array(32 * 32 * 4)
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    const dx = (x - 15.5) / 15.5, dy = (y - 15.5) / 15.5, r = Math.hypot(dx, dy)
+    const a = r >= 1 ? 0 : Math.pow(1 - r, 2.2)
+    const i = (y * 32 + x) * 4; smokePixels[i] = 220; smokePixels[i + 1] = 220; smokePixels[i + 2] = 216; smokePixels[i + 3] = Math.round(a * 165)
+  }
+  const smokeTexture = new T.DataTexture(smokePixels, 32, 32, T.RGBAFormat); smokeTexture.needsUpdate = true
+  const smokes = Array.from({ length: 6 }, () => {
+    const mat = new T.SpriteMaterial({ map: smokeTexture, transparent: true, opacity: 0, depthWrite: false })
+    const sprite = new T.Sprite(mat); sprite.visible = false; root.add(sprite)
+    return { sprite, mat, velocity: new T.Vector3(), age: 0, life: .42, active: false }
+  })
+  let casingIndex = 0, smokeIndex = 0
   let swayX = 0, swayY = 0, movement = 0, landDip = 0
   root.position.set(.125, -.138, -.15)
   return {
@@ -236,14 +248,28 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
       root.updateWorldMatrix(true, true); port.getWorldPosition(position)
       casing.mesh.position.copy(root.worldToLocal(position)); casing.mesh.visible = true; casing.life = .5
       casing.velocity.set(.8 + Math.random() * .3, .5 + Math.random() * .2, .25)
+      const smoke = smokes[smokeIndex++ % smokes.length]!
+      muzzle.getWorldPosition(position)
+      smoke.sprite.position.copy(root.worldToLocal(position))
+      smoke.velocity.set((Math.random() - .5) * .06, .16 + Math.random() * .08, -.08)
+      smoke.age = 0; smoke.life = .36 + Math.random() * .16; smoke.active = true; smoke.sprite.visible = true
+      smoke.sprite.scale.setScalar(.03); smoke.mat.opacity = .24
     },
     look(x: number, y: number) { swayX = T.MathUtils.clamp(swayX + x * .00009, -.018, .018); swayY = T.MathUtils.clamp(swayY + y * .00007, -.014, .014) },
-    reset() { swayX = swayY = movement = landDip = 0; casings.forEach(c => { c.life = 0; c.mesh.visible = false }); root.position.set(.125, -.138, -.15); root.rotation.set(0, 0, 0) },
+    reset() { swayX = swayY = movement = landDip = 0; casings.forEach(c => { c.life = 0; c.mesh.visible = false }); smokes.forEach(s => { s.active = false; s.sprite.visible = false }); root.position.set(.125, -.138, -.15); root.rotation.set(0, 0, 0) },
     update(dt: number, moving: boolean, kick: number, reloadRemaining: number, fire: boolean, time: number) {
       const pose = reloadPose(reloadRemaining)
       for (const casing of casings) if (casing.life > 0) {
         casing.life -= dt; casing.mesh.visible = casing.life > 0; casing.velocity.y -= 3 * dt
         casing.mesh.position.addScaledVector(casing.velocity, dt); casing.mesh.rotation.x += dt * 19; casing.mesh.rotation.z += dt * 13
+      }
+      for (const smoke of smokes) if (smoke.active) {
+        smoke.age += dt
+        if (smoke.age >= smoke.life) { smoke.active = false; smoke.sprite.visible = false; continue }
+        const t = smoke.age / smoke.life
+        smoke.sprite.position.addScaledVector(smoke.velocity, dt)
+        smoke.sprite.scale.setScalar(.03 + t * .11)
+        smoke.mat.opacity = .22 * (1 - t) * (1 - t)
       }
       movement += ((moving ? 1 : 0) - movement) * (1 - Math.exp(-10 * dt))
       swayX *= Math.exp(-12 * dt); swayY *= Math.exp(-12 * dt); landDip *= Math.exp(-11 * dt)
@@ -276,6 +302,6 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
         flashFront.rotation.z = Math.random() * Math.PI; flash.scale.setScalar(.8 + Math.random() * .5)
       }
     },
-    dispose() { rig.traverse(o => { if (o instanceof T.SkinnedMesh) o.skeleton.dispose() }); armMaterials.forEach(material => material.dispose()); casingGeometry.dispose(); casingMaterial.dispose(); flashTexture.dispose(); flashGeometry.dispose(); flashSideGeometry.dispose(); flashMaterial.dispose() },
+    dispose() { rig.traverse(o => { if (o instanceof T.SkinnedMesh) o.skeleton.dispose() }); armMaterials.forEach(material => material.dispose()); casingGeometry.dispose(); casingMaterial.dispose(); smokes.forEach(s => s.mat.dispose()); smokeTexture.dispose(); flashTexture.dispose(); flashGeometry.dispose(); flashSideGeometry.dispose(); flashMaterial.dispose() },
   }
 }

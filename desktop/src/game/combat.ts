@@ -3,6 +3,7 @@ import { CombatAudio } from './audio'
 import { M4, createRifleHandling, rifleSpread, reloadCues } from './handling'
 import { createImpacts } from './impacts'
 import { createImpactParticles } from './particles'
+import { createTracers } from './tracers'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
@@ -78,6 +79,8 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const audio = new CombatAudio(), handling = createRifleHandling(), enemies: Enemy[] = []
   const impacts = createImpacts(scene)
   const particles = createImpactParticles(scene)
+  const tracers = createTracers(scene)
+  let playerShotCount = 0
   let player: ReturnType<typeof createPlayerController> | undefined, viewmodel: ReturnType<typeof createTacticalViewmodel> | undefined
   let renderMap: ReturnType<typeof partitionMap> | undefined
   let activeMap: LoadedMap | undefined
@@ -109,7 +112,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const previousFeet = new T.Vector3(), listenerForward = new T.Vector3()
   let frame = 0, last = performance.now(), fpsTime = 0, frames = 0, elapsed = 0, disposed = false
   function reset() {
-    impacts.reset(); particles.reset()
+    impacts.reset(); particles.reset(); tracers.reset(); playerShotCount = 0
     Object.assign(state, { health: 100, ammo: M4.magazine, reserve: 120, kills: 0, total: 5, seconds: 120, result: '', reloading: false, spread: .0015, reloadProgress: 0, hit: 0, hurt: 0, message: '清除地图内的 5 名敌人' })
     camera.position.copy(world?.spawn || new T.Vector3()).add(new T.Vector3(0, 1.65, 0)); player?.reset(); yaw = pitch = elapsed = reloadTimer = shotTimer = flashTimer = stepTimer = movementSpeed = 0; firing = false; keys.clear(); direction.set(0, 0, 0); handling.reset(); viewmodel?.reset(); camera.rotation.set(0, 0, 0)
     enemies.forEach((e, i) => { e.health = 100; e.operator.reset(); e.root.visible = true; e.root.position.copy(e.home); e.cooldown = 2.5 + i * .3; e.path = []; e.pathTimer = i * .23 })
@@ -143,6 +146,15 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     const obstruction = world?.tree.rayIntersect(ray.ray)
     const hit = hits.find(h => !obstruction || h.distance < obstruction.distance), enemyIndex = hit?.object.userData.enemyIndex
     const enemy = typeof enemyIndex === "number" ? enemies[enemyIndex] : undefined
+    playerShotCount++
+    if (playerShotCount % 2 === 1) {
+      const barrelStart = camera.position.clone()
+        .addScaledVector(new T.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), .14)
+        .addScaledVector(new T.Vector3(0, -1, 0).applyQuaternion(camera.quaternion), .11)
+        .addScaledVector(shotDirection, .65)
+      const endPoint = enemy ? hit!.point : obstruction ? obstruction.position : camera.position.clone().addScaledVector(shotDirection, 48)
+      tracers.spawn(barrelStart, endPoint)
+    }
     if (!enemy && obstruction) {
       impacts.add(obstruction.position, obstruction.normal)
       particles.wallImpact(obstruction.position, obstruction.normal)
@@ -204,7 +216,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       }
       if (firing && state.active) shoot()
       else shotTimer = Math.max(0, shotTimer)
-      impacts.update(dt); particles.update(dt)
+      impacts.update(dt); particles.update(dt); tracers.update(dt)
       state.spread = rifleSpread(movementSpeed, !!player?.grounded, handling.heat)
       camera.rotation.set(T.MathUtils.clamp(pitch + handling.pitch, -1.48, 1.48), yaw + handling.yaw, 0)
       for (const enemy of enemies) {
@@ -233,7 +245,10 @@ export function createCombat(host: HTMLElement, state: CombatState) {
         enemy.operator.update(dt, moving)
         if (visible && distance < 30 && enemy.cooldown <= 0) {
           enemy.cooldown = 1.1 + Math.random() * .8; enemy.operator.react('shoot'); audio.play('enemy', origin, distance)
-          if (Math.random() < .65) { state.health = Math.max(0, state.health - 9); state.hurt = .25; if (!state.health) finish('行动失败') }
+          const hitPlayer = Math.random() < .65
+          const tracerEnd = camera.position.clone().add(new T.Vector3((Math.random() - .5) * (hitPlayer ? .25 : 1.1), -.15 + (Math.random() - .5) * .35, (Math.random() - .5) * (hitPlayer ? .25 : 1.1)))
+          tracers.spawn(origin, tracerEnd, { enemy: true })
+          if (hitPlayer) { state.health = Math.max(0, state.health - 9); state.hurt = .25; if (!state.health) finish('行动失败') }
         }
       }
       if (state.ammo === 0 && state.reserve === 0 && !state.result) finish('弹药耗尽 · 行动结束')
@@ -412,7 +427,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     skin(index: number) { skinIndex = index; previewOperator?.setSkin(index); viewmodel?.setSkin(index) },
     mute(value: boolean) { audio.muted = value },
     dispose() {
-      disposed = true; network?.dispose(); blur(); cancelAnimationFrame(frame); audio.dispose(); impacts.dispose(); particles.dispose()
+      disposed = true; network?.dispose(); blur(); cancelAnimationFrame(frame); audio.dispose(); impacts.dispose(); particles.dispose(); tracers.dispose()
       window.removeEventListener('resize', resize); window.removeEventListener('blur', blur); document.removeEventListener('pointerlockchange', lock)
       window.removeEventListener('mousemove', move); window.removeEventListener('mousedown', down); window.removeEventListener('mouseup', up)
       window.removeEventListener('keydown', keydown); window.removeEventListener('keyup', keyup); host.removeEventListener('contextmenu', context)
