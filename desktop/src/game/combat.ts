@@ -174,6 +174,16 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const rim = new T.DirectionalLight(0xfff0d4, 2.2); rim.position.set(-2, 4, 3); previewScene.add(rim)
   const backRim = new T.DirectionalLight(0x88b4e6, .9); backRim.position.set(2.5, 2.5, -3); previewScene.add(backRim)
   const preview = new T.Group(); preview.position.set(0, -.96, 0); previewScene.add(preview)
+  const previewShadowPixels = new Uint8Array(64 * 64 * 4)
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+    const dx = (x / 63) * 2 - 1, dy = (y / 63) * 2 - 1, r = Math.hypot(dx, dy)
+    const a = r >= 1 ? 0 : Math.pow(1 - r * r, 2.2)
+    const i = (y * 64 + x) * 4; previewShadowPixels[i] = 6; previewShadowPixels[i + 1] = 8; previewShadowPixels[i + 2] = 12; previewShadowPixels[i + 3] = Math.round(a * 175)
+  }
+  const previewShadowTex = new T.DataTexture(previewShadowPixels, 64, 64, T.RGBAFormat); previewShadowTex.needsUpdate = true
+  const previewShadowGeo = new T.PlaneGeometry(1.45, 1.45); previewShadowGeo.rotateX(-Math.PI / 2)
+  const previewShadowMat = new T.MeshBasicMaterial({ map: previewShadowTex, transparent: true, depthWrite: false })
+  const previewShadowMesh = new T.Mesh(previewShadowGeo, previewShadowMat); previewShadowMesh.position.y = -.955; previewScene.add(previewShadowMesh)
   const previewCamera = new T.PerspectiveCamera(32, 1, .1, 20); previewCamera.position.set(.06, .18, 4.15); previewCamera.lookAt(0, -.04, 0)
   let previewRenderer: T.WebGLRenderer | undefined
   let tacticalRadar: ReturnType<typeof createTacticalRadar> | undefined
@@ -195,7 +205,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     camera.position.copy(world?.spawn || new T.Vector3()).add(new T.Vector3(0, 1.65, 0)); player?.reset(); yaw = pitch = elapsed = reloadTimer = shotTimer = flashTimer = stepTimer = movementSpeed = shotRoll = 0; firing = false; keys.clear(); direction.set(0, 0, 0); handling.reset(); viewmodel?.reset(); camera.rotation.set(0, 0, 0)
     enemies.forEach((e, i) => { e.health = 100; e.spotted = 0; e.fireFlash = 0; e.operator.reset(); e.root.visible = true; e.root.position.copy(e.home); e.cooldown = 2.5 + i * .3; e.path = []; e.pathTimer = i * .23 })
   }
-  function pause() { state.active = false; firing = false; keys.clear(); direction.set(0, 0, 0); flashTimer = 0; handling.reset(); audio.stop() }
+  function pause() { state.active = false; backgroundDirty = true; firing = false; keys.clear(); direction.set(0, 0, 0); flashTimer = 0; handling.reset(); audio.stop() }
   function finish(message: string) { state.result = message; pause(); document.exitPointerLock(); if (state.health > 0) audio.play('win') }
   async function start() {
     if (disposed || state.loading || state.loadError || !world) return
@@ -708,7 +718,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       window.removeEventListener('resize', resize); window.removeEventListener('blur', blur); document.removeEventListener('pointerlockchange', lock)
       window.removeEventListener('mousemove', move); window.removeEventListener('mousedown', down); window.removeEventListener('mouseup', up)
       window.removeEventListener('keydown', keydown); window.removeEventListener('keyup', keyup); host.removeEventListener('contextmenu', context)
-      previewRenderer?.dispose(); previewRenderer?.domElement.remove(); tacticalRadar?.dispose(); postProcess.dispose(); enemies.forEach(e => e.operator.dispose()); previewOperator?.dispose(); unmountWorld(); draco.dispose(); sky.dispose(); environment?.dispose(); disposeAssets(); viewmodel?.dispose(); renderer.dispose(); renderer.domElement.remove()
+      previewRenderer?.dispose(); previewRenderer?.domElement.remove(); previewShadowGeo.dispose(); previewShadowMat.dispose(); previewShadowTex.dispose(); tacticalRadar?.dispose(); postProcess.dispose(); enemies.forEach(e => e.operator.dispose()); previewOperator?.dispose(); unmountWorld(); draco.dispose(); sky.dispose(); environment?.dispose(); disposeAssets(); viewmodel?.dispose(); renderer.dispose(); renderer.domElement.remove()
     },
   }
 }

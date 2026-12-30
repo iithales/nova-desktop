@@ -62,20 +62,21 @@ export function buildTacticalFPHands(rig: T.Object3D) {
     geometry.addGroup(0, sleeveTris.length, 0)
     geometry.addGroup(sleeveTris.length, gloveTris.length, 1)
 
-    // Keep original baked albedo + normal + metallicRoughness maps for genuine leather/fabric detail.
+    // Keep original baked albedo + normal + metallicRoughness maps with natural matte roughness
+    // so fingers, thumb tips, and sleeves never produce glossy plastic highlights.
     const sleeveMat = armSource.clone() as T.MeshStandardMaterial
     sleeveMat.name = 'arms'
-    sleeveMat.metalness = .04
-    sleeveMat.roughness = .88
-    sleeveMat.envMapIntensity = .36
+    sleeveMat.metalness = .01
+    sleeveMat.roughness = .94
+    sleeveMat.envMapIntensity = .24
     sleeveMat.needsUpdate = true
 
     const gloveMat = armSource.clone() as T.MeshStandardMaterial
     gloveMat.name = 'gloves'
-    gloveMat.color.setRGB(.42, .44, .48)
-    gloveMat.metalness = .08
-    gloveMat.roughness = .62
-    gloveMat.envMapIntensity = .52
+    gloveMat.color.setRGB(.38, .40, .44)
+    gloveMat.metalness = .02
+    gloveMat.roughness = .86
+    gloveMat.envMapIntensity = .26
     gloveMat.needsUpdate = true
 
     sleeveMaterials.push(sleeveMat)

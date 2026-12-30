@@ -104,11 +104,11 @@
     </footer>
 
     <!-- Authentic Counter-Strike Live-3D Overlay Menu -->
-    <div v-show="!state.active" class="cs-menu">
+    <div v-show="!state.active" class="cs-menu" :class="{ paused: state.started }">
       <div class="cs-scrim" aria-hidden="true" />
 
-      <!-- Full-height transparent 3D operator standing over live 3D arena -->
-      <div class="cs-agent-stage" aria-hidden="true">
+      <!-- Full-height transparent 3D operator on title screen or Loadout tab -->
+      <div v-show="!state.started || menuTab === 'loadout'" class="cs-agent-stage" aria-hidden="true">
         <div ref="skinPreview" class="cs-agent-canvas" />
       </div>
 
@@ -528,6 +528,10 @@ onUnmounted(() => game?.dispose())
 .cs-scrim {
   position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(90deg, rgba(10, 12, 16, 0.88) 0%, rgba(10, 12, 16, 0.68) 34%, rgba(10, 12, 16, 0.16) 64%, rgba(10, 12, 16, 0.04) 100%);
+}
+.cs-menu.paused .cs-scrim {
+  background: linear-gradient(90deg, rgba(10, 12, 16, 0.92) 0%, rgba(10, 12, 16, 0.78) 40%, rgba(10, 12, 16, 0.56) 100%);
+  backdrop-filter: blur(4px);
 }
 .cs-agent-stage {
   position: absolute; right: 6%; bottom: 0; top: 8%;

@@ -285,6 +285,27 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
   setSkin(skin)
   const spareMag = rig.getObjectByName('SpareMagazine')
   if (spareMag) spareMag.visible = false
+  // Fold the vertical-foregrip left thumb cleanly down along the handguard rail
+  // so it never sticks upright beside the front iron sight.
+  root.updateMatrixWorld(true)
+  const thumbTargets: [string, string, [number, number, number]][] = [
+    ['Bone_L020', 'Bone_L021', [.16, .20, -.96]],
+    ['Bone_L021', 'Bone_L022', [.32, .02, -.95]],
+    ['Bone_L022', 'Bone_L022_end', [.40, -.18, -.90]],
+  ]
+  for (const [bName, cName, dirArr] of thumbTargets) {
+    const bone = rig.getObjectByName(bName)
+    const child = rig.getObjectByName(cName)
+    if (!bone || !child || !bone.parent) continue
+    const bPos = bone.getWorldPosition(new T.Vector3())
+    const cPos = child.getWorldPosition(new T.Vector3())
+    const curDir = cPos.sub(bPos).normalize()
+    const wantDir = new T.Vector3(...dirArr).normalize()
+    const delta = new T.Quaternion().setFromUnitVectors(curDir, wantDir)
+    const worldQ = bone.getWorldQuaternion(new T.Quaternion()).premultiply(delta)
+    bone.quaternion.copy(bone.parent.getWorldQuaternion(new T.Quaternion()).invert().multiply(worldQ)).normalize()
+    bone.updateWorldMatrix(false, true)
+  }
   const muzzle = rig.getObjectByName('MuzzleSocket') ?? rig.getObjectByName('MuzzleDeviceTip')!
   const magazine = rig.getObjectByName('Magazine')!
   const magazineGrip = rig.getObjectByName('MagazineGripSocket') ?? rig.getObjectByName('MagazineGrip') ?? magazine
