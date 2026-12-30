@@ -11,7 +11,7 @@
         </div>
         <div class="timer-cell">
           <span class="match-clock">{{ Math.floor(state.seconds / 60) }}:{{ String(state.seconds % 60).padStart(2, '0') }}</span>
-          <span class="map-tag">DUST ARENA</span>
+          <span class="map-tag">{{ state.mapTag }}</span>
         </div>
         <div class="team-cell hostile">
           <strong>{{ Math.max(0, state.total - state.kills) }}</strong>
@@ -85,7 +85,7 @@
 
         <section class="briefing-card">
           <div class="card-header">
-            <span class="kicker">NOVA TACTICAL // DUST ARENA</span>
+            <span class="kicker">NOVA TACTICAL // {{ state.mapTag }}</span>
             <span class="net-pill">{{ state.connection }}</span>
           </div>
 
@@ -115,6 +115,12 @@
           </button>
 
           <div class="settings-bar">
+            <label class="setting-field">
+              <span>地图</span>
+              <select v-model="selectedMap" :disabled="state.loading" @change="game?.map(selectedMap)">
+                <option v-for="item in maps" :key="item.id" :value="item.id">{{ item.name }}</option>
+              </select>
+            </label>
             <label class="setting-field">
               <span>画质</span>
               <select v-model="quality" @change="game?.quality(quality)">
@@ -147,9 +153,12 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { createCombat, type CombatState } from '../game/combat'
+import { DEFAULT_MAP_ID, MAPS, type MapId } from '../game/maps'
 import { operatorSkins } from '../game/skins'
 
 const quality = ref('auto')
+const maps = MAPS
+const selectedMap = ref<MapId>(DEFAULT_MAP_ID)
 const viewport = ref<HTMLDivElement>()
 const muted = ref(false)
 const failure = ref('')
@@ -157,6 +166,7 @@ const state = reactive<CombatState>({
   triangles: 0,
   renderScale: 100,
   connection: '等待加载',
+  mapTag: MAPS[0]!.tag,
   loading: true,
   loadError: '',
   health: 100,

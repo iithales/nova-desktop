@@ -11,7 +11,7 @@ import { createTacticalOperator as createOperator, createTacticalViewmodel, prep
 import { partitionMap } from './map-render'
 import { upgradeMapMaterials } from './map-materials'
 import { createAtmosphericSky, SKY_PRESETS } from './sky'
-import { buildDustArenaMap, type ProceduralMapBuild } from './maps/dust-arena'
+import { DEFAULT_MAP_ID, loadMapAsset, type LoadedMap, type MapId } from './maps'
 import { retargetOperatorAnimations } from './operator-rig'
 type Operator = ReturnType<typeof createOperator>
 import { connectPlayers } from './multiplayer'
@@ -19,7 +19,7 @@ import { createPlayerController } from './player'
 import type { PlayerState } from '../network/protocol'
 
 export interface CombatState {
-  triangles: number; renderScale: number; connection: string; loading: boolean; loadError: string; health: number; ammo: number; reserve: number; kills: number; total: number
+  triangles: number; renderScale: number; connection: string; mapTag: string; loading: boolean; loadError: string; health: number; ammo: number; reserve: number; kills: number; total: number
   seconds: number; active: boolean; started: boolean; result: string
   reloading: boolean; spread: number; reloadProgress: number; hit: number; hurt: number; fps: number; message: string
 }
@@ -78,7 +78,9 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const impacts = createImpacts(scene)
   let player: ReturnType<typeof createPlayerController> | undefined, viewmodel: ReturnType<typeof createTacticalViewmodel> | undefined
   let renderMap: ReturnType<typeof partitionMap> | undefined
-  let proceduralMap: ProceduralMapBuild | undefined
+  let activeMap: LoadedMap | undefined
+  let currentMapId: MapId = DEFAULT_MAP_ID
+  let assetsReady = false
   let environment: T.WebGLRenderTarget | undefined
   let world: GameWorld | undefined, previewOperator: Operator | undefined, skinIndex = 0
   const loadedAssets: T.Object3D[] = []
@@ -272,6 +274,51 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   window.addEventListener('resize', resize); window.addEventListener('blur', blur); document.addEventListener('pointerlockchange', lock)
   window.addEventListener('mousemove', move); window.addEventListener('mousedown', down); window.addEventListener('mouseup', up)
   window.addEventListener('keydown', keydown); window.addEventListener('keyup', keyup); host.addEventListener('contextmenu', context)
+  function unmountWorld() {
+    if (world) { scene.remove(world.root); world.tree.dispose(); world = undefined }
+    renderMap?.dispose(); renderMap = undefined
+    activeMap?.dispose(); activeMap = undefined
+  }
+  async function mountMap(id: MapId) {
+    const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
+    const loaded = await loadMapAsset(id, gltf, anisotropy)
+    if (disposed) { loaded.dispose(); return }
+    unmountWorld()
+    activeMap = loaded
+    currentMapId = loaded.definition.id
+    state.mapTag = loaded.definition.tag
+    sunOffset.set(...loaded.definition.sunOffset)
+    sun.color.setHex(loaded.definition.sunColor); sun.intensity = loaded.definition.sunIntensity
+    hemiLight.color.setHex(loaded.definition.hemiSky); hemiLight.groundColor.setHex(loaded.definition.hemiGround); hemiLight.intensity = loaded.definition.hemiIntensity
+    sky.setSunDirection(sunOffset); sky.applyPreset(loaded.definition.sky, scene)
+    world = prepareWorld(loaded.scene, loaded.prepareOptions)
+    upgradeMapMaterials(world.root, anisotropy)
+    world.root.traverse(object => {
+      if (!(object instanceof T.Mesh)) return
+      const firstMat = Array.isArray(object.material) ? object.material[0] : object.material
+      const isTransparent = !!(firstMat && firstMat.transparent && firstMat.opacity < .5)
+      object.receiveShadow = true
+      object.castShadow = !object.userData.noShadowCast && !isTransparent
+    })
+    scene.add(world.root); player = createPlayerController(world); renderMap = partitionMap(world.root)
+    // The map never moves: stop rebuilding its hierarchy's world matrices every frame.
+    world.root.traverse(object => { object.matrixAutoUpdate = false })
+    enemies.forEach((enemy, index) => {
+      const nextHome = world!.enemySpawns[index] ?? world!.enemySpawns[0]!
+      enemy.home.copy(nextHome); enemy.root.position.copy(nextHome)
+    })
+    state.started = false
+    reset()
+    backgroundDirty = true
+  }
+  async function switchMap(id: MapId) {
+    if (disposed || state.loading || !assetsReady || id === currentMapId) return
+    pause()
+    state.loading = true; state.loadError = ''
+    try { await mountMap(id) }
+    catch (error) { if (!disposed) state.loadError = `地图切换失败：${error instanceof Error ? error.message : String(error)}` }
+    finally { state.loading = false }
+  }
   async function load() {
     state.loading = true; state.loadError = ''
     try {
@@ -286,23 +333,12 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       const rifleAsset = rifleResult.value, body = bodyResult.value.scene
       prepareTacticalAsset(body); prepareTacticalAsset(rifleAsset.scene)
       const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
-      proceduralMap = buildDustArenaMap(anisotropy)
-      world = prepareWorld(proceduralMap.scene, { scaleToWidth: null, spawnHint: proceduralMap.spawnHint, enemySpawnHints: proceduralMap.enemySpawnHints })
-      upgradeMapMaterials(world.root, anisotropy)
-      world.root.traverse(object => {
-        if (!(object instanceof T.Mesh)) return
-        const firstMat = Array.isArray(object.material) ? object.material[0] : object.material
-        const isTransparent = !!(firstMat && firstMat.transparent && firstMat.opacity < .5)
-        object.receiveShadow = true
-        object.castShadow = !object.userData.noShadowCast && !isTransparent
-      })
-      scene.add(world.root); player = createPlayerController(world); renderMap = partitionMap(world.root)
-      // The map never moves: stop rebuilding its hierarchy's world matrices every frame.
-      world.root.traverse(object => { object.matrixAutoUpdate = false })
       for (const asset of [body, rifleAsset.scene]) asset.traverse(object => { if (object instanceof T.Mesh) for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         for (const value of Object.values(material)) if (value instanceof T.Texture) { value.anisotropy = anisotropy; value.needsUpdate = true }
       } })
       const clips = retargetOperatorAnimations(animationResult.value.scene, body, animationResult.value.animations)
+      await mountMap(currentMapId)
+      if (disposed || !world) return
       for (const [index, position] of world.enemySpawns.entries()) {
         const operator = createOperator(body, clips, rifleAsset.scene, 2)
         operator.root.position.copy(position); operator.root.traverse(o => { o.userData.enemyIndex = index }); scene.add(operator.root)
@@ -319,6 +355,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       scene.environment = environment.texture
       weaponScene.environment = environment.texture
       previewScene.environment = environment.texture
+      assetsReady = true
       reset(); backgroundDirty = true
       network = connectPlayers((players, self) => {
         for (const [id, peer] of peers) if (!players[id]) { scene.remove(peer.operator.root); peer.operator.dispose(); peers.delete(id) }
@@ -330,7 +367,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
         }
       }, status => state.connection = status)
     } catch (error) { if (!disposed) state.loadError = `地图或人物加载失败：${error instanceof Error ? error.message : String(error)}` }
-    finally { state.loading = false; draco.dispose() }
+    finally { state.loading = false }
   }
   function disposeAssets() {
     const geometries = new Set<T.BufferGeometry>(), mats = new Set<T.Material>(), textures = new Set<T.Texture>()
@@ -340,6 +377,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   reset(); resize(); frame = requestAnimationFrame(tick); void load()
   return {
     start,
+    map: switchMap,
     reconnect() { network?.reconnect() },
     quality(value: string) {
       quality = value; slowSeconds = fastSeconds = 0
@@ -357,7 +395,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       window.removeEventListener('resize', resize); window.removeEventListener('blur', blur); document.removeEventListener('pointerlockchange', lock)
       window.removeEventListener('mousemove', move); window.removeEventListener('mousedown', down); window.removeEventListener('mouseup', up)
       window.removeEventListener('keydown', keydown); window.removeEventListener('keyup', keyup); host.removeEventListener('contextmenu', context)
-      previewRenderer?.dispose(); previewRenderer?.domElement.remove(); enemies.forEach(e => e.operator.dispose()); previewOperator?.dispose(); world?.tree.dispose(); renderMap?.dispose(); proceduralMap?.dispose(); sky.dispose(); environment?.dispose(); disposeAssets(); viewmodel?.dispose(); renderer.dispose(); renderer.domElement.remove()
+      previewRenderer?.dispose(); previewRenderer?.domElement.remove(); enemies.forEach(e => e.operator.dispose()); previewOperator?.dispose(); unmountWorld(); draco.dispose(); sky.dispose(); environment?.dispose(); disposeAssets(); viewmodel?.dispose(); renderer.dispose(); renderer.domElement.remove()
     },
   }
 }
