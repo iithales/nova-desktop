@@ -43,8 +43,20 @@ export function createAnimatedViewmodel(template: T.Group, animations: T.Animati
     const cloned = list.map(mat => {
       if (!(mat instanceof T.MeshStandardMaterial)) return mat
       const copy = mat.clone()
-      // Keep original Substance Painter / artist-authored albedo, normal, and roughness/metalness maps intact.
-      copy.envMapIntensity = /hand|arm|shirt|gear/i.test(copy.name) ? .42 : .85
+      // Calibrate matte human skin/fabric vs crisp metallic receiver/slide specular response.
+      const lname = copy.name.toLowerCase()
+      if (/hand/.test(lname)) {
+        copy.roughness = Math.max(copy.roughness, .68)
+        copy.metalness = Math.min(copy.metalness, .04)
+        copy.envMapIntensity = .35
+      } else if (/arm|shirt|gear/.test(lname)) {
+        copy.roughness = Math.max(copy.roughness, .82)
+        copy.metalness = Math.min(copy.metalness, .08)
+        copy.envMapIntensity = .38
+      } else {
+        copy.envMapIntensity = .95
+        if (copy.normalScale) copy.normalScale.set(1.15, 1.15)
+      }
       ownedMaterials.push(copy)
       return copy
     })
@@ -125,7 +137,7 @@ export function createAnimatedViewmodel(template: T.Group, animations: T.Animati
   })
 
   let smokeIndex = 0
-  let swayX = 0, swayY = 0, landDip = 0
+  let swayX = 0, swayY = 0, landDip = 0, strafeTilt = 0
   let isWalking = false, wasReloading = false, oneShotTimer = 0
   const basePos = new T.Vector3()
   const targetPos = new T.Vector3()
@@ -172,14 +184,14 @@ export function createAnimatedViewmodel(template: T.Group, animations: T.Animati
       swayY = T.MathUtils.clamp(swayY + y * .00006, -.012, .012)
     },
     reset() {
-      swayX = swayY = landDip = oneShotTimer = 0
+      swayX = swayY = landDip = strafeTilt = oneShotTimer = 0
       wasReloading = false; isWalking = false
       mixer.stopAllAction()
       idleAction?.reset().setEffectiveWeight(1).play()
       smokes.forEach(s => { s.active = false; s.sprite.visible = false })
       root.position.copy(basePos); root.rotation.set(0, 0, 0)
     },
-    update(dt: number, moving: boolean, kick: number, reloadRemaining: number, fire: boolean, _time: number) {
+    update(dt: number, moving: boolean, kick: number, reloadRemaining: number, fire: boolean, time: number, strafe = 0) {
       const reloading = reloadRemaining > 0
       if (reloading && !wasReloading) {
         triggerOneShot(reloadAction, reloadRemaining)
@@ -199,10 +211,20 @@ export function createAnimatedViewmodel(template: T.Group, animations: T.Animati
 
       mixer.update(dt)
 
-      swayX *= Math.exp(-12 * dt); swayY *= Math.exp(-12 * dt); landDip *= Math.exp(-11 * dt)
-      targetPos.set(swayX, swayY - landDip, kick * .35)
-      root.position.lerp(targetPos, 1 - Math.exp(-24 * dt))
-      root.rotation.set(kick * .28 - landDip * 1.1, -swayX * .7, -swayX * .45)
+      swayX *= Math.exp(-10 * dt); swayY *= Math.exp(-10 * dt); landDip *= Math.exp(-11 * dt)
+      strafeTilt += (strafe - strafeTilt) * (1 - Math.exp(-9 * dt))
+      // Organic human breathing so even single-frame idle rigs (e.g. Glock-19) stay alive.
+      const breathScale = moving ? .35 : 1
+      const breathX = Math.sin(time * 1.35) * .0016 * breathScale
+      const breathY = (Math.sin(time * 2.15) * .002 + Math.cos(time * .95) * .0009) * breathScale
+      const breathPitch = Math.cos(time * 2.15) * .0045 * breathScale
+      targetPos.set(swayX + breathX - strafeTilt * .009, swayY + breathY - landDip, kick * .38)
+      root.position.lerp(targetPos, 1 - Math.exp(-22 * dt))
+      root.rotation.set(
+        kick * .3 + breathPitch - landDip * 1.1 + swayY * .65,
+        -swayX * 1.05,
+        -swayX * .75 - strafeTilt * .034,
+      )
 
       for (const s of smokes) if (s.active) {
         s.age += dt

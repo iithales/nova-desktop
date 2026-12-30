@@ -179,7 +179,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   let radarElapsed = 0
   const radarContacts: RadarContact[] = []
   const ray = new T.Raycaster(), keys = new Set<string>(), direction = new T.Vector3()
-  let firing = false, yaw = 0, pitch = 0, shotTimer = 0, reloadTimer = 0, flashTimer = 0, stepTimer = 0
+  let firing = false, yaw = 0, pitch = 0, shotTimer = 0, reloadTimer = 0, flashTimer = 0, stepTimer = 0, shotRoll = 0
   let movementSpeed = 0, reloadCue = 0
   let hurtSource: { x: number; z: number } | null = null
   const previousFeet = new T.Vector3(), listenerForward = new T.Vector3()
@@ -191,7 +191,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     const current = activeWeapon()
     Object.assign(state, { weaponId: current.id, weaponName: current.name, weaponCaliber: current.caliber, health: 100, ammo: current.magazine, reserve: current.reserve, kills: 0, total: 5, seconds: 120, result: '', reloading: false, spread: .0015, reloadProgress: 0, hit: 0, hurt: 0, hurtAngle: 0, message: '清除地图内的 5 名敌人' })
     hurtSource = null
-    camera.position.copy(world?.spawn || new T.Vector3()).add(new T.Vector3(0, 1.65, 0)); player?.reset(); yaw = pitch = elapsed = reloadTimer = shotTimer = flashTimer = stepTimer = movementSpeed = 0; firing = false; keys.clear(); direction.set(0, 0, 0); handling.reset(); viewmodel?.reset(); camera.rotation.set(0, 0, 0)
+    camera.position.copy(world?.spawn || new T.Vector3()).add(new T.Vector3(0, 1.65, 0)); player?.reset(); yaw = pitch = elapsed = reloadTimer = shotTimer = flashTimer = stepTimer = movementSpeed = shotRoll = 0; firing = false; keys.clear(); direction.set(0, 0, 0); handling.reset(); viewmodel?.reset(); camera.rotation.set(0, 0, 0)
     enemies.forEach((e, i) => { e.health = 100; e.spotted = 0; e.fireFlash = 0; e.operator.reset(); e.root.visible = true; e.root.position.copy(e.home); e.cooldown = 2.5 + i * .3; e.path = []; e.pathTimer = i * .23 })
   }
   function pause() { state.active = false; firing = false; keys.clear(); direction.set(0, 0, 0); flashTimer = 0; handling.reset(); audio.stop() }
@@ -235,7 +235,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     if (shotTimer > 0 || state.reloading) return
     const profile = activeWeapon()
     if (state.ammo === 0) { shotTimer = .3; audio.play('empty'); reload(); return }
-    state.ammo--; weaponAmmo[activeWeaponId].ammo = state.ammo; shotTimer += profile.interval; flashTimer = .035; audio.play('shot'); viewmodel?.eject()
+    state.ammo--; weaponAmmo[activeWeaponId].ammo = state.ammo; shotTimer += profile.interval; flashTimer = .035; shotRoll = (Math.random() > .5 ? 1 : -1) * .0065 * profile.recoilScale; audio.play('shot'); viewmodel?.eject()
     scene.updateMatrixWorld(true)
     const spread = rifleSpread(movementSpeed, !!player?.grounded, handling.heat) * profile.spreadScale
     // Uniform angular disk, independent of aspect ratio and resolution.
@@ -306,8 +306,9 @@ export function createCombat(host: HTMLElement, state: CombatState) {
         state.hurtAngle = Math.atan2(rightDot, forwardDot) * 180 / Math.PI
       }
       handling.update(dt)
+      shotRoll *= Math.exp(-22 * dt)
       const recoilScale = activeWeapon().recoilScale
-      camera.rotation.set(T.MathUtils.clamp(pitch + handling.pitch * recoilScale, -1.48, 1.48), yaw + handling.yaw * recoilScale, 0)
+      camera.rotation.set(T.MathUtils.clamp(pitch + handling.pitch * recoilScale, -1.48, 1.48), yaw + handling.yaw * recoilScale, shotRoll)
       const dx = Number(keys.has('KeyD')) - Number(keys.has('KeyA')), dz = Number(keys.has('KeyS')) - Number(keys.has('KeyW'))
       direction.set(dx, 0, dz).normalize().applyAxisAngle(new T.Vector3(0, 1, 0), yaw).multiplyScalar(keys.has('ShiftLeft') || keys.has('ShiftRight') ? M4.walkSpeed : M4.speed)
       if (player) {
@@ -341,7 +342,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
         if (state.killfeed[i]!.ttl <= 0) state.killfeed.splice(i, 1)
       }
       state.spread = rifleSpread(movementSpeed, !!player?.grounded, handling.heat) * activeWeapon().spreadScale
-      camera.rotation.set(T.MathUtils.clamp(pitch + handling.pitch * recoilScale, -1.48, 1.48), yaw + handling.yaw * recoilScale, 0)
+      camera.rotation.set(T.MathUtils.clamp(pitch + handling.pitch * recoilScale, -1.48, 1.48), yaw + handling.yaw * recoilScale, shotRoll)
       const enemyMuzzle = new T.Vector3()
       for (const enemy of enemies) {
         if (enemy.health <= 0) { enemy.operator.update(dt, false); continue }
@@ -387,7 +388,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
         }
       }
       if (state.ammo === 0 && state.reserve === 0 && !state.result) finish('弹药耗尽 · 行动结束')
-      viewmodel?.update(dt, movementSpeed > .5 && !!player?.grounded, handling.kick, state.reloading ? reloadTimer : 0, flashTimer > 0, elapsed)
+      viewmodel?.update(dt, movementSpeed > .5 && !!player?.grounded, handling.kick, state.reloading ? reloadTimer : 0, flashTimer > 0, elapsed, dx)
     }
     if (world && state.started) network?.send({ x: (player?.position.x ?? camera.position.x) * 200, y: (player?.position.y ?? camera.position.y - 1.65) * 200, z: (player?.position.z ?? camera.position.z) * 200, rotationX: 0, rotationY: (yaw + Math.PI) * 180 / Math.PI, rotationZ: 0, animation: state.active && direction.lengthSq() > 0 ? 'running' : 'idle' }, now)
     for (const peer of peers.values()) {

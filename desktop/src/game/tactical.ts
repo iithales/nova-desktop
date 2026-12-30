@@ -342,7 +342,7 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
     return { sprite, mat, velocity: new T.Vector3(), age: 0, life: .42, active: false }
   })
   let casingIndex = 0, smokeIndex = 0
-  let swayX = 0, swayY = 0, movement = 0, landDip = 0, drawProgress = 1
+  let swayX = 0, swayY = 0, movement = 0, landDip = 0, strafeTilt = 0, drawProgress = 1
   // Classic CS canted hip framing: inward yaw pulls UpArm_L safely behind camera while bringing the receiver and gloved grip hands cleanly into view.
   const baseX = .142, baseY = -.136, baseZ = -.192
   const basePitch = .02, baseYaw = .14, baseRoll = -.10
@@ -365,8 +365,8 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
       smoke.sprite.scale.setScalar(.03); smoke.mat.opacity = .24
     },
     look(x: number, y: number) { swayX = T.MathUtils.clamp(swayX + x * .00009, -.018, .018); swayY = T.MathUtils.clamp(swayY + y * .00007, -.014, .014) },
-    reset() { swayX = swayY = movement = landDip = 0; drawProgress = 1; casings.forEach(c => { c.life = 0; c.mesh.visible = false }); smokes.forEach(s => { s.active = false; s.sprite.visible = false }); root.position.set(baseX, baseY, baseZ); root.rotation.set(basePitch, baseYaw, baseRoll) },
-    update(dt: number, moving: boolean, kick: number, reloadRemaining: number, fire: boolean, time: number) {
+    reset() { swayX = swayY = movement = landDip = strafeTilt = 0; drawProgress = 1; casings.forEach(c => { c.life = 0; c.mesh.visible = false }); smokes.forEach(s => { s.active = false; s.sprite.visible = false }); root.position.set(baseX, baseY, baseZ); root.rotation.set(basePitch, baseYaw, baseRoll) },
+    update(dt: number, moving: boolean, kick: number, reloadRemaining: number, fire: boolean, time: number, strafe = 0) {
       const pose = reloadPose(reloadRemaining)
       drawProgress = Math.min(1, drawProgress + dt / .28)
       const drawEase = Math.pow(1 - drawProgress, 2.4)
@@ -383,18 +383,21 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
         smoke.mat.opacity = .22 * (1 - t) * (1 - t)
       }
       movement += ((moving ? 1 : 0) - movement) * (1 - Math.exp(-10 * dt))
-      swayX *= Math.exp(-12 * dt); swayY *= Math.exp(-12 * dt); landDip *= Math.exp(-11 * dt)
+      strafeTilt += (strafe - strafeTilt) * (1 - Math.exp(-9 * dt))
+      swayX *= Math.exp(-10 * dt); swayY *= Math.exp(-10 * dt); landDip *= Math.exp(-11 * dt)
+      const breathX = Math.sin(time * 1.4) * .0014 * (1 - movement * .6)
+      const breathY = Math.sin(time * 2.1) * .0018 * (1 - movement * .6)
       const bobX = Math.sin(time * 9) * .0032 * movement, bobY = Math.cos(time * 18) * .0022 * movement
       target.set(
-        baseX + swayX + bobX - pose.lower * .022,
-        baseY + swayY + bobY - landDip - drawEase * .11 + pose.lower * .026,
+        baseX + swayX + breathX + bobX - strafeTilt * .008 - pose.lower * .022,
+        baseY + swayY + breathY + bobY - landDip - drawEase * .11 + pose.lower * .026,
         baseZ + kick * .95 - pose.lower * .018,
       )
-      root.position.lerp(target, 1 - Math.exp(-26 * dt))
+      root.position.lerp(target, 1 - Math.exp(-24 * dt))
       root.rotation.set(
-        basePitch + kick * .85 - landDip * 1.4 - drawEase * .32 + pose.lower * .1,
-        baseYaw - swayX * .85 + pose.lower * .34,
-        baseRoll - kick * .28 + drawEase * .18 + pose.lower * .32,
+        basePitch + kick * .85 - landDip * 1.4 - drawEase * .32 + swayY * .55 + pose.lower * .1,
+        baseYaw - swayX * .95 + pose.lower * .34,
+        baseRoll - kick * .28 - strafeTilt * .032 - swayX * .5 + drawEase * .18 + pose.lower * .32,
       )
       magazine.position.copy(magazinePosition); magazine.position.y -= .34 * pose.magazine
       handle.position.copy(handlePosition); handle.position.z += .075 * pose.bolt
