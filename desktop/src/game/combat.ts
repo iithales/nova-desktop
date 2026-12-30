@@ -34,18 +34,19 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   }
   let quality = 'auto', renderScale = targetPixelRatio('auto'), slowSeconds = 0, fastSeconds = 0, backgroundDirty = true, previewElapsed = 0
   renderer.setPixelRatio(renderScale); renderer.outputEncoding = T.sRGBEncoding
-  renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.1
+  renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.02
   state.renderScale = Math.round(renderScale * 100)
   host.appendChild(renderer.domElement)
   const scene = new T.Scene(); scene.matrixAutoUpdate = false; scene.background = new T.Color('#9aaeb7'); scene.fog = new T.Fog('#9aaeb7', 65, 200)
   const camera = new T.PerspectiveCamera(M4.fov, 1, .05, 300); camera.rotation.order = 'YXZ'; scene.add(camera)
-  scene.add(new T.HemisphereLight(0xdcefff, 0x656046, 1.3))
-  const sun = new T.DirectionalLight(0xffe0ad, 1.2); sun.position.set(10, 25, 8); scene.add(sun)
+  const hemiLight = new T.HemisphereLight(0x9ec6ef, 0x6e5c46, .52); scene.add(hemiLight)
+  const sun = new T.DirectionalLight(0xfff1d6, 2.35); sun.position.set(36, 52, 26); scene.add(sun)
+  const fillBounce = new T.DirectionalLight(0x8bb6e8, .28); fillBounce.position.set(-28, 16, -24); scene.add(fillBounce)
   const audio = new CombatAudio(), handling = createRifleHandling(), enemies: Enemy[] = []
   const impacts = createImpacts(scene)
   let player: ReturnType<typeof createPlayerController> | undefined, viewmodel: ReturnType<typeof createTacticalViewmodel> | undefined
   let renderMap: ReturnType<typeof partitionMap> | undefined
-  let environment: T.Texture | undefined
+  let environment: T.WebGLRenderTarget | undefined
   let world: GameWorld | undefined, previewOperator: Operator | undefined, skinIndex = 0
   const loadedAssets: T.Object3D[] = []
   let network: ReturnType<typeof connectPlayers> | undefined
@@ -268,7 +269,13 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       viewmodel = createTacticalViewmodel(rifleAsset.scene, skinIndex); weaponCamera.add(viewmodel.root)
       const hdr = await new RGBELoader().loadAsync('/env.hdr')
       if (disposed) { hdr.dispose(); return }
-      environment = hdr; hdr.mapping = T.EquirectangularReflectionMapping; scene.environment = hdr; weaponScene.environment = hdr; previewScene.environment = hdr
+      const pmrem = new T.PMREMGenerator(renderer)
+      pmrem.compileEquirectangularShader()
+      environment = pmrem.fromEquirectangular(hdr)
+      hdr.dispose(); pmrem.dispose()
+      scene.environment = environment.texture
+      weaponScene.environment = environment.texture
+      previewScene.environment = environment.texture
       reset(); backgroundDirty = true
       network = connectPlayers((players, self) => {
         for (const [id, peer] of peers) if (!players[id]) { scene.remove(peer.operator.root); peer.operator.dispose(); peers.delete(id) }
