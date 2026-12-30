@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { solveArm } from './arm-ik'
+import { buildTacticalFPHands } from './fp-hands'
 import { reloadPose } from './handling'
 import { operatorSkin } from './skins'
 import { createOperatorGrip } from './operator-grip'
@@ -213,27 +214,11 @@ export function createTacticalOperator(template: T.Group, clips: T.AnimationClip
 
 export function createTacticalViewmodel(template: T.Group, skin = 0) {
   const root = new T.Group(), rig = clone(template) as T.Group
-  root.name = 'M4Viewmodel'; rig.scale.setScalar(.5); root.add(rig)
-  const armMaterials = new Map<T.Material, T.MeshStandardMaterial>()
-  rig.traverse(object => {
-    if (!(object instanceof T.Mesh)) return
-    const copied = (Array.isArray(object.material) ? object.material : [object.material]).map(material => {
-      if (material.name !== 'arms') return material
-      if (!armMaterials.has(material)) {
-        const cloned = material.clone() as T.MeshStandardMaterial
-        cloned.metalness = .03
-        cloned.roughness = .88
-        cloned.envMapIntensity = .35
-        armMaterials.set(material, cloned)
-      }
-      return armMaterials.get(material)!
-    })
-    object.material = Array.isArray(object.material) ? copied : copied[0]!
-  })
+  root.name = 'M4Viewmodel'; rig.scale.setScalar(.55); root.add(rig)
+  const fpHands = buildTacticalFPHands(rig)
   function setSkin(index: number) {
     const palette = operatorSkin(index)
-    // Lift the dark authored sleeve/glove texture without blowing out highlights.
-    for (const material of armMaterials.values()) material.color.setHex(palette.clothes).convertSRGBToLinear().multiplyScalar(2.35)
+    fpHands.setSleeveColor(palette.clothes)
   }
   setSkin(skin)
   const spareMag = rig.getObjectByName('SpareMagazine')
@@ -250,8 +235,8 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
   // Align rigs whose authored shoulder origin sits forward of the M4A1 standard (e.g. AK-47)
   // so shoulder cuffs stay behind the camera and all rifles share consistent CS framing.
   const initialUpperZ = upper.getWorldPosition(new T.Vector3()).z
-  if (initialUpperZ < .18) {
-    rig.position.z += (.205 - initialUpperZ)
+  if (initialUpperZ < .20) {
+    rig.position.z += (.224 - initialUpperZ)
     root.updateMatrixWorld(true)
   }
   // Capture the artist's authored elbow plane so reload IK enters/exits with zero twist snap.
@@ -295,11 +280,15 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
     return { sprite, mat, velocity: new T.Vector3(), age: 0, life: .42, active: false }
   })
   let casingIndex = 0, smokeIndex = 0
-  let swayX = 0, swayY = 0, movement = 0, landDip = 0
-  const baseX = .116, baseY = -.128, baseZ = -.155
+  let swayX = 0, swayY = 0, movement = 0, landDip = 0, drawProgress = 1
+  // Classic CS canted hip framing: inward yaw pulls UpArm_L safely behind camera while bringing the receiver and gloved grip hands cleanly into view.
+  const baseX = .142, baseY = -.136, baseZ = -.192
+  const basePitch = .02, baseYaw = .14, baseRoll = -.10
   root.position.set(baseX, baseY, baseZ)
+  root.rotation.set(basePitch, baseYaw, baseRoll)
   return {
     root, setSkin,
+    draw() { drawProgress = 0 },
     land(strength = 1) { landDip = Math.min(.022, landDip + .016 * strength) },
     eject() {
       const casing = casings[casingIndex++ % casings.length]!
@@ -314,9 +303,11 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
       smoke.sprite.scale.setScalar(.03); smoke.mat.opacity = .24
     },
     look(x: number, y: number) { swayX = T.MathUtils.clamp(swayX + x * .00009, -.018, .018); swayY = T.MathUtils.clamp(swayY + y * .00007, -.014, .014) },
-    reset() { swayX = swayY = movement = landDip = 0; casings.forEach(c => { c.life = 0; c.mesh.visible = false }); smokes.forEach(s => { s.active = false; s.sprite.visible = false }); root.position.set(baseX, baseY, baseZ); root.rotation.set(0, 0, 0) },
+    reset() { swayX = swayY = movement = landDip = 0; drawProgress = 1; casings.forEach(c => { c.life = 0; c.mesh.visible = false }); smokes.forEach(s => { s.active = false; s.sprite.visible = false }); root.position.set(baseX, baseY, baseZ); root.rotation.set(basePitch, baseYaw, baseRoll) },
     update(dt: number, moving: boolean, kick: number, reloadRemaining: number, fire: boolean, time: number) {
       const pose = reloadPose(reloadRemaining)
+      drawProgress = Math.min(1, drawProgress + dt / .28)
+      const drawEase = Math.pow(1 - drawProgress, 2.4)
       for (const casing of casings) if (casing.life > 0) {
         casing.life -= dt; casing.mesh.visible = casing.life > 0; casing.velocity.y -= 3 * dt
         casing.mesh.position.addScaledVector(casing.velocity, dt); casing.mesh.rotation.x += dt * 19; casing.mesh.rotation.z += dt * 13
@@ -332,9 +323,17 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
       movement += ((moving ? 1 : 0) - movement) * (1 - Math.exp(-10 * dt))
       swayX *= Math.exp(-12 * dt); swayY *= Math.exp(-12 * dt); landDip *= Math.exp(-11 * dt)
       const bobX = Math.sin(time * 9) * .0032 * movement, bobY = Math.cos(time * 18) * .0022 * movement
-      target.set(baseX + swayX + bobX - pose.lower * .022, baseY + swayY + bobY - landDip + pose.lower * .026, baseZ + kick * .95 - pose.lower * .045)
+      target.set(
+        baseX + swayX + bobX - pose.lower * .022,
+        baseY + swayY + bobY - landDip - drawEase * .11 + pose.lower * .026,
+        baseZ + kick * .95 - pose.lower * .018,
+      )
       root.position.lerp(target, 1 - Math.exp(-26 * dt))
-      root.rotation.set(kick * .85 - landDip * 1.4 + pose.lower * .1, -swayX * .85 + pose.lower * .4, -.025 - kick * .28 + pose.lower * .35)
+      root.rotation.set(
+        basePitch + kick * .85 - landDip * 1.4 - drawEase * .32 + pose.lower * .1,
+        baseYaw - swayX * .85 + pose.lower * .34,
+        baseRoll - kick * .28 + drawEase * .18 + pose.lower * .32,
+      )
       magazine.position.copy(magazinePosition); magazine.position.y -= .34 * pose.magazine
       handle.position.copy(handlePosition); handle.position.z += .075 * pose.bolt
       upper.quaternion.copy(upperRotation); forearm.quaternion.copy(forearmRotation)
@@ -363,6 +362,6 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
         flashFront.rotation.z = Math.random() * Math.PI; flash.scale.setScalar(.8 + Math.random() * .5)
       }
     },
-    dispose() { rig.traverse(o => { if (o instanceof T.SkinnedMesh) o.skeleton.dispose() }); armMaterials.forEach(material => material.dispose()); casingGeometry.dispose(); casingMaterial.dispose(); smokes.forEach(s => s.mat.dispose()); smokeTexture.dispose(); flashTexture.dispose(); flashGeometry.dispose(); flashSideGeometry.dispose(); flashMaterial.dispose() },
+    dispose() { rig.traverse(o => { if (o instanceof T.SkinnedMesh) o.skeleton.dispose() }); fpHands.dispose(); casingGeometry.dispose(); casingMaterial.dispose(); smokes.forEach(s => s.mat.dispose()); smokeTexture.dispose(); flashTexture.dispose(); flashGeometry.dispose(); flashSideGeometry.dispose(); flashMaterial.dispose() },
   }
 }
