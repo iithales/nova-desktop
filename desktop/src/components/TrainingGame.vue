@@ -2,37 +2,26 @@
   <main class="training">
     <div ref="viewport" class="viewport" />
 
-    <!-- Top-Left CS Tactical Minimap / Radar -->
+    <!-- Top-Left Borderless CS Tactical Radar -->
     <div v-show="state.active" class="radar-wrap" aria-hidden="true">
-      <canvas ref="radarCanvas" width="160" height="160" />
+      <canvas ref="radarCanvas" width="164" height="164" />
       <span class="radar-caption">{{ state.mapTag }}</span>
     </div>
 
-    <!-- Top-Center CS Tactical Scoreboard & Match Timer -->
-    <header class="hud-top">
+    <!-- Top-Center Borderless CS2 Match Clock & Alive Pips -->
+    <header v-show="state.active" class="hud-top">
       <div class="hud-score">
-        <div class="team-cell friendly">
-          <span class="team-tag">CT</span>
-          <strong>{{ state.kills }}</strong>
-        </div>
-        <div class="timer-cell">
-          <span class="match-clock">{{ Math.floor(state.seconds / 60) }}:{{ String(state.seconds % 60).padStart(2, '0') }}</span>
-          <span class="map-tag">{{ state.mapTag }}</span>
-        </div>
-        <div class="team-cell hostile">
-          <strong>{{ Math.max(0, state.total - state.kills) }}</strong>
-          <span class="team-tag">TGT</span>
-        </div>
+        <span class="score-num ct">{{ state.kills }}</span>
+        <span class="match-clock">{{ Math.floor(state.seconds / 60) }}:{{ String(state.seconds % 60).padStart(2, '0') }}</span>
+        <span class="score-num t">{{ Math.max(0, state.total - state.kills) }}</span>
       </div>
-      <div class="telemetry-strip">
-        <span>{{ state.fps }} FPS</span>
-        <span class="sep">|</span>
-        <span>{{ state.connection }}</span>
+      <div class="alive-pips" aria-label="Enemy status">
+        <i v-for="n in state.total" :key="n" :class="{ dead: n <= state.kills }" />
       </div>
     </header>
 
     <!-- Top-Right CS-Style Killfeed -->
-    <aside v-if="state.killfeed.length" class="killfeed" aria-live="polite">
+    <aside v-if="state.active && state.killfeed.length" class="killfeed" aria-live="polite">
       <div
         v-for="item in state.killfeed"
         :key="item.id"
@@ -54,7 +43,7 @@
       </div>
     </aside>
 
-    <!-- Customizable CS Crosshair -->
+    <!-- Customizable CS Crosshair + Compact Under-Reticle Reload Bar -->
     <div
       v-if="state.active"
       class="reticle"
@@ -68,11 +57,12 @@
       <i class="top" /><i class="right" /><i class="bottom" /><i class="left" />
       <i v-if="crosshair.dot" class="center-dot" />
       <span v-if="state.hit > 0" class="hit-marker">×</span>
+      <div v-if="state.reloading" class="reticle-reload"><span :style="{ width: state.reloadProgress * 100 + '%' }" /></div>
     </div>
 
     <!-- Directional Damage Indicator Arc -->
     <div
-      v-if="state.hurt > 0"
+      v-if="state.active && state.hurt > 0"
       class="damage-arc-wrap"
       :style="{ opacity: Math.min(1, state.hurt / .65), transform: `translate(-50%, -50%) rotate(${state.hurtAngle}deg)` }"
       aria-hidden="true"
@@ -81,39 +71,34 @@
         <path d="M 66 28 A 94 94 0 0 1 154 28" fill="none" stroke="#ef3b34" stroke-width="8" stroke-linecap="butt" />
       </svg>
     </div>
-    <div v-if="state.hurt > .45" class="damage-flash" aria-hidden="true" />
+    <div v-if="state.active && state.hurt > .45" class="damage-flash" aria-hidden="true" />
 
-    <!-- Bottom Tactical HUD Bar -->
-    <footer class="hud-bottom">
-      <div class="hud-plate vitality" :class="{ critical: state.health <= 30 }">
-        <span class="vital-icon" aria-hidden="true">+</span>
-        <div class="vital-body">
-          <div class="vital-row">
-            <strong>{{ state.health }}</strong>
-            <span class="unit">HP</span>
-          </div>
-          <div class="bar-track"><i :style="{ width: state.health + '%' }" /></div>
-        </div>
+    <!-- Right-Edge CS Vertical Weapon Inventory Rail -->
+    <aside v-show="state.active" class="weapon-rail" aria-hidden="true">
+      <div v-for="w in weapons" :key="w.id" class="rail-slot" :class="{ active: state.weaponId === w.id }">
+        <span class="rail-name">{{ w.name }}</span>
+        <span class="rail-num">{{ w.slot }}</span>
+      </div>
+    </aside>
+
+    <!-- Borderless CS2 Bottom Edge HUD -->
+    <footer v-show="state.active" class="hud-bottom">
+      <div class="hud-vital" :class="{ critical: state.health <= 30 }">
+        <span class="vital-cross" aria-hidden="true">+</span>
+        <strong class="hud-num">{{ state.health }}</strong>
+        <div class="vital-bar"><i :style="{ width: state.health + '%' }" /></div>
       </div>
 
-      <div v-if="state.reloading || state.message" class="hud-callout">
-        <span>{{ state.reloading ? `RELOADING ${state.weaponName}...` : state.message }}</span>
-        <div v-if="state.reloading" class="reload-track"><i :style="{ width: state.reloadProgress * 100 + '%' }" /></div>
+      <div class="hud-netgraph">
+        <span>{{ state.fps }} fps</span>
+        <span>{{ state.connection }}</span>
       </div>
 
-      <div class="weapon-stack">
-        <div class="weapon-slots">
-          <span v-for="w in weapons" :key="w.id" :class="{ active: state.weaponId === w.id }">{{ w.slot }} {{ w.name }}</span>
-        </div>
-        <div class="hud-plate weapon" :class="{ low: state.ammo <= 8 }">
-          <div class="weapon-meta">
-            <span class="weapon-name">{{ state.weaponName }}</span>
-            <span class="weapon-cal">{{ state.weaponCaliber }}</span>
-          </div>
-          <div class="ammo-row">
-            <strong>{{ state.ammo }}</strong>
-            <span class="reserve">/ {{ state.reserve }}</span>
-          </div>
+      <div class="hud-ammo" :class="{ low: state.ammo <= 8 }">
+        <span class="ammo-weapon">{{ state.weaponName }}</span>
+        <div class="ammo-nums">
+          <strong class="hud-num">{{ state.ammo }}</strong>
+          <span class="ammo-reserve">/ {{ state.reserve }}</span>
         </div>
       </div>
     </footer>
@@ -385,77 +370,72 @@ onUnmounted(() => game?.dispose())
 .training, .viewport { position: absolute; inset: 0; }
 .training { color: #edf1f5; background: #0d1014; }
 
-/* Top-Left Tactical Radar */
+/* Top-Left Borderless CS Radar */
 .radar-wrap {
-  position: absolute; top: 14px; left: 18px;
+  position: absolute; top: 16px; left: 20px;
   display: flex; flex-direction: column; align-items: center; gap: 4px;
   pointer-events: none;
+  filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.55));
 }
-.radar-wrap canvas { display: block; width: 156px; height: 156px; }
+.radar-wrap canvas { display: block; width: 162px; height: 162px; }
 .radar-caption {
-  padding: 2px 8px;
-  font-size: 9px; font-weight: 700; letter-spacing: .18em; color: #b7c4d0;
-  background: rgba(11, 14, 18, 0.72); border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 10px; font-weight: 700; letter-spacing: .2em;
+  color: rgba(235, 240, 245, 0.78);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
 }
 
-/* Top-Center CS Scoreboard */
+/* Top-Center Borderless CS2 Round Header & Alive Pips */
 .hud-top {
-  position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
-  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
   pointer-events: none;
 }
 .hud-score {
-  display: flex; align-items: stretch;
-  background: rgba(11, 14, 18, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-}
-.team-cell {
-  display: flex; align-items: center; gap: 8px; padding: 6px 14px;
+  display: flex; align-items: center; gap: 14px;
+  padding: 5px 18px;
+  background: linear-gradient(180deg, rgba(10, 13, 18, 0.72), rgba(10, 13, 18, 0.36));
   font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
 }
-.team-cell.friendly { border-bottom: 2px solid #5fa2d6; }
-.team-cell.hostile { border-bottom: 2px solid #d99b38; }
-.team-cell strong { font-size: 20px; font-weight: 700; letter-spacing: .02em; }
-.team-tag { font-size: 10px; font-weight: 700; letter-spacing: .16em; color: #9aa7b4; }
-.timer-cell {
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: 4px 18px; border-left: 1px solid rgba(255, 255, 255, 0.1); border-right: 1px solid rgba(255, 255, 255, 0.1);
+.score-num { font-size: 19px; font-weight: 800; min-width: 20px; text-align: center; }
+.score-num.ct { color: #74b9ed; }
+.score-num.t { color: #e8b04b; }
+.match-clock {
+  font-size: 21px; font-weight: 800; letter-spacing: .04em;
+  color: #f4f7fa; min-width: 52px; text-align: center;
 }
-.match-clock { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: .04em; line-height: 1.1; }
-.map-tag { font-size: 9px; letter-spacing: .2em; color: #99a6b2; margin-top: 2px; }
-.telemetry-strip {
-  display: flex; gap: 8px; padding: 2px 10px;
-  font-size: 11px; color: rgba(226, 232, 238, 0.75); font-variant-numeric: tabular-nums;
-  background: rgba(11, 14, 18, 0.56);
+.alive-pips { display: flex; gap: 5px; }
+.alive-pips i {
+  display: block; width: 14px; height: 4px;
+  background: #e8b04b;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+  transition: background-color .2s ease, opacity .2s ease;
 }
-.telemetry-strip .sep { opacity: .4; }
+.alive-pips i.dead { background: rgba(255, 255, 255, 0.16); opacity: .5; }
 
 /* Top-Right CS Killfeed */
 .killfeed {
   position: absolute; top: 16px; right: 20px;
-  display: flex; flex-direction: column; align-items: flex-end; gap: 5px;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
   pointer-events: none;
 }
 .kill-row {
   display: inline-flex; align-items: center; gap: 7px;
-  padding: 5px 10px;
-  background: rgba(11, 14, 18, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  font-size: 12px; font-weight: 700; letter-spacing: .04em;
+  padding: 4px 10px;
+  background: rgba(8, 11, 15, 0.68);
+  font-size: 12px; font-weight: 700; letter-spacing: .03em;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
 }
-.kill-row.self {
-  border-color: rgba(226, 76, 69, 0.75);
-  box-shadow: inset 2px 0 0 #e24c45;
-}
-.kill-row .actor.ct { color: #74b8ec; }
-.kill-row .actor.t { color: #e6ab4c; }
+.kill-row.self { box-shadow: inset 2px 0 0 #e24c45; background: rgba(16, 12, 14, 0.78); }
+.kill-row .actor.ct { color: #74b9ed; }
+.kill-row .actor.t { color: #e8b04b; }
 .weapon-chip {
-  padding: 1px 5px; font-size: 10px; font-weight: 700; letter-spacing: .08em;
-  color: #dce3ea; background: rgba(255, 255, 255, 0.1);
+  padding: 1px 5px; font-size: 10px; font-weight: 700; letter-spacing: .06em;
+  color: #e6ecf2; background: rgba(255, 255, 255, 0.1);
 }
 .hs-icon { color: #ff5b54; flex-shrink: 0; }
 
-/* Customizable Crosshair */
+/* Customizable Crosshair + Under-Reticle Reload Bar */
 .reticle { position: absolute; top: 50%; left: 50%; width: 0; height: 0; pointer-events: none; color: #4dff66; }
 .reticle i { position: absolute; display: block; background: currentColor; }
 .reticle.outlined i { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.88); }
@@ -468,6 +448,11 @@ onUnmounted(() => game?.dispose())
 .reticle .center-dot { width: 2px; height: 2px; left: -1px; top: -1px; }
 .reticle.reloading i { opacity: .28; }
 .hit-marker { position: absolute; transform: translate(-50%, -50%); color: #ffcf56; font: 700 26px monospace; text-shadow: 0 0 3px #000; }
+.reticle-reload {
+  position: absolute; top: 26px; left: -24px; width: 48px; height: 3px;
+  background: rgba(0, 0, 0, 0.55);
+}
+.reticle-reload span { display: block; height: 100%; background: #f2f5f8; }
 
 /* Directional Damage Arc */
 .damage-arc-wrap {
@@ -480,49 +465,59 @@ onUnmounted(() => game?.dispose())
   box-shadow: inset 0 0 70px rgba(210, 32, 32, 0.35);
 }
 
-/* Bottom HUD Bar */
-.hud-bottom {
-  position: absolute; left: 24px; right: 24px; bottom: 22px;
-  display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
+/* Classic CS Right-Edge Vertical Weapon Inventory Rail */
+.weapon-rail {
+  position: absolute; right: 24px; bottom: 104px;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
   pointer-events: none;
 }
-.hud-plate {
-  background: rgba(11, 14, 18, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  padding: 10px 16px;
+.rail-slot {
+  display: flex; align-items: center; gap: 10px;
+  padding: 4px 10px 4px 14px;
+  font-size: 11px; font-weight: 700; letter-spacing: .08em;
+  color: rgba(230, 236, 242, 0.42);
+  border-right: 2px solid transparent;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+.rail-slot.active {
+  color: #ffffff;
+  background: linear-gradient(90deg, rgba(10, 13, 18, 0), rgba(10, 13, 18, 0.55));
+  border-right-color: #ffffff;
+}
+.rail-num { font-variant-numeric: tabular-nums; opacity: .75; }
+
+/* Borderless CS2 Bottom Edge HUD */
+.hud-bottom {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  padding: 28px 28px 20px;
+  display: flex; justify-content: space-between; align-items: flex-end;
+  pointer-events: none;
+  background: linear-gradient(0deg, rgba(8, 10, 14, 0.58) 0%, rgba(8, 10, 14, 0) 100%);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+}
+.hud-num {
+  font-size: 40px; font-weight: 800; line-height: 1;
+  font-variant-numeric: tabular-nums; letter-spacing: -.01em;
+}
+.hud-vital { display: flex; align-items: center; gap: 10px; }
+.vital-cross { font-size: 24px; font-weight: 900; color: rgba(240, 245, 250, 0.85); line-height: 1; }
+.vital-bar { width: 96px; height: 5px; background: rgba(255, 255, 255, 0.22); }
+.vital-bar i { display: block; height: 100%; background: #ffffff; transition: width .12s linear; }
+.hud-vital.critical .hud-num, .hud-vital.critical .vital-cross { color: #ff5850; }
+.hud-vital.critical .vital-bar i { background: #ff5850; }
+
+.hud-netgraph {
+  display: flex; gap: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px; color: rgba(230, 236, 242, 0.48);
   font-variant-numeric: tabular-nums;
 }
-.vitality { display: flex; align-items: center; gap: 12px; min-width: 176px; border-left: 3px solid #63b572; }
-.vitality.critical { border-left-color: #e24c45; }
-.vitality.critical strong { color: #ff6961; }
-.vital-icon { font-size: 24px; font-weight: 800; color: #c7d1db; line-height: 1; }
-.vital-body { flex: 1; }
-.vital-row { display: flex; align-items: baseline; gap: 6px; }
-.vital-row strong { font-size: 34px; font-weight: 700; line-height: 1; }
-.unit { font-size: 11px; font-weight: 700; letter-spacing: .12em; color: #8f9ba7; }
-.bar-track { height: 4px; margin-top: 7px; background: rgba(255, 255, 255, 0.14); }
-.bar-track i { display: block; height: 100%; background: #d8e4ee; transition: width .12s linear; }
-.vitality.critical .bar-track i { background: #e24c45; }
 
-.hud-callout {
-  background: rgba(11, 14, 18, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  padding: 7px 14px; font-size: 12px; letter-spacing: .06em; color: #dce3ea;
-  min-width: 180px; text-align: center;
-}
-.reload-track { height: 3px; margin-top: 6px; background: rgba(255, 255, 255, 0.16); }
-.reload-track i { display: block; height: 100%; background: #e0b04f; }
-
-.weapon-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
-.weapon-slots { display: flex; gap: 6px; font-size: 10px; font-weight: 700; letter-spacing: .1em; color: rgba(200, 212, 224, 0.52); }
-.weapon-slots span { padding: 2px 6px; background: rgba(11, 14, 18, 0.62); border: 1px solid rgba(255, 255, 255, 0.08); }
-.weapon-slots span.active { color: #f4cc77; border-color: rgba(217, 164, 65, 0.65); background: rgba(28, 24, 16, 0.82); }
-.weapon { display: flex; flex-direction: column; align-items: flex-end; min-width: 176px; border-right: 3px solid #d9a441; }
-.weapon.low strong { color: #ff8b6b; }
-.weapon-meta { display: flex; gap: 8px; font-size: 10px; font-weight: 700; letter-spacing: .14em; color: #95a2ae; margin-bottom: 4px; }
-.ammo-row { display: flex; align-items: baseline; gap: 6px; }
-.ammo-row strong { font-size: 34px; font-weight: 700; line-height: 1; }
-.reserve { font-size: 15px; color: #8e9ba8; }
+.hud-ammo { display: flex; flex-direction: column; align-items: flex-end; }
+.ammo-weapon { font-size: 11px; font-weight: 700; letter-spacing: .16em; color: rgba(230, 236, 242, 0.65); margin-bottom: 2px; }
+.ammo-nums { display: flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums; }
+.ammo-reserve { font-size: 18px; font-weight: 600; color: rgba(225, 232, 240, 0.58); }
+.hud-ammo.low .hud-num { color: #ff7a66; }
 
 /* Authentic Live-3D Counter-Strike Sidebar Menu */
 .cs-menu {
@@ -648,9 +643,9 @@ onUnmounted(() => game?.dispose())
   .cs-rail { width: 100%; padding: 22px 20px; }
 }
 @media (max-width: 600px) {
-  .hud-bottom { left: 12px; right: 12px; bottom: 12px; }
-  .hud-callout { display: none; }
-  .vitality, .weapon { min-width: 130px; padding: 8px 12px; }
-  .vital-row strong, .ammo-row strong { font-size: 26px; }
+  .hud-bottom { padding: 18px 14px 12px; }
+  .hud-netgraph, .weapon-rail { display: none; }
+  .hud-num { font-size: 30px; }
+  .vital-bar { width: 64px; }
 }
 </style>
