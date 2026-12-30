@@ -25,6 +25,29 @@
       </div>
     </header>
 
+    <!-- Top-Right CS-Style Killfeed -->
+    <aside v-if="state.killfeed.length" class="killfeed" aria-live="polite">
+      <div
+        v-for="item in state.killfeed"
+        :key="item.id"
+        class="kill-row"
+        :class="{ self: item.self }"
+        :style="{ opacity: item.ttl < .8 ? Math.max(0, item.ttl / .8) : 1 }"
+      >
+        <span class="actor" :class="item.killer === 'YOU' ? 'ct' : 't'">{{ item.killer }}</span>
+        <span class="weapon-chip">{{ item.weapon }}</span>
+        <svg v-if="item.headshot" class="hs-icon" viewBox="0 0 16 16" width="14" height="14" aria-label="Headshot">
+          <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+          <line x1="8" y1="1" x2="8" y2="4.5" stroke="currentColor" stroke-width="1.6" />
+          <line x1="8" y1="11.5" x2="8" y2="15" stroke="currentColor" stroke-width="1.6" />
+          <line x1="1" y1="8" x2="4.5" y2="8" stroke="currentColor" stroke-width="1.6" />
+          <line x1="11.5" y1="8" x2="15" y2="8" stroke="currentColor" stroke-width="1.6" />
+          <circle cx="8" cy="8" r="1.4" fill="currentColor" />
+        </svg>
+        <span class="actor" :class="item.victim === 'YOU' ? 'ct' : 't'">{{ item.victim }}</span>
+      </div>
+    </aside>
+
     <!-- Dynamic Reticle -->
     <div v-if="state.active" class="reticle" :class="{ reloading: state.reloading }" :style="{ '--gap': `max(4px, ${state.spread * 65.16}vh)` }" aria-hidden="true">
       <i class="top" /><i class="right" /><i class="bottom" /><i class="left" />
@@ -185,6 +208,7 @@ const state = reactive<CombatState>({
   hurt: 0,
   fps: 0,
   message: '',
+  killfeed: [],
 })
 const skinPreview = ref<HTMLDivElement>()
 const skin = ref(0)
@@ -238,6 +262,31 @@ onUnmounted(() => game?.dispose())
   background: rgba(11, 14, 18, 0.56);
 }
 .telemetry-strip .sep { opacity: .4; }
+
+/* Top-Right CS Killfeed */
+.killfeed {
+  position: absolute; top: 16px; right: 20px;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 5px;
+  pointer-events: none;
+}
+.kill-row {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 10px;
+  background: rgba(11, 14, 18, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 12px; font-weight: 700; letter-spacing: .04em;
+}
+.kill-row.self {
+  border-color: rgba(226, 76, 69, 0.75);
+  box-shadow: inset 2px 0 0 #e24c45;
+}
+.kill-row .actor.ct { color: #74b8ec; }
+.kill-row .actor.t { color: #e6ab4c; }
+.weapon-chip {
+  padding: 1px 5px; font-size: 10px; font-weight: 700; letter-spacing: .08em;
+  color: #dce3ea; background: rgba(255, 255, 255, 0.1);
+}
+.hs-icon { color: #ff5b54; flex-shrink: 0; }
 
 /* Dynamic Crosshair */
 .reticle { position: absolute; top: 50%; left: 50%; width: 0; height: 0; pointer-events: none; color: #64ff64; }

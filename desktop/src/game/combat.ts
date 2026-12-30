@@ -20,12 +20,23 @@ import { connectPlayers } from './multiplayer'
 import { createPlayerController } from './player'
 import type { PlayerState } from '../network/protocol'
 
+export interface KillFeedItem {
+  id: number
+  killer: string
+  victim: string
+  weapon: string
+  headshot: boolean
+  ttl: number
+  self: boolean
+}
+
 export interface CombatState {
   triangles: number; renderScale: number; connection: string; mapTag: string; loading: boolean; loadError: string; health: number; ammo: number; reserve: number; kills: number; total: number
   seconds: number; active: boolean; started: boolean; result: string
   reloading: boolean; spread: number; reloadProgress: number; hit: number; hurt: number; fps: number; message: string
+  killfeed: KillFeedItem[]
 }
-type Enemy = { root: T.Group; health: number; cooldown: number; operator: Operator; home: T.Vector3; path: T.Vector3[]; pathTimer: number }
+type Enemy = { name: string; root: T.Group; health: number; cooldown: number; operator: Operator; home: T.Vector3; path: T.Vector3[]; pathTimer: number }
 export function createCombat(host: HTMLElement, state: CombatState) {
   const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
   const dpr = () => Math.max(1, window.devicePixelRatio || 1)
@@ -80,7 +91,11 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const impacts = createImpacts(scene)
   const particles = createImpactParticles(scene)
   const tracers = createTracers(scene)
-  let playerShotCount = 0
+  let playerShotCount = 0, killFeedSeq = 0
+  function pushKill(killer: string, victim: string, headshot: boolean) {
+    state.killfeed.push({ id: ++killFeedSeq, killer, victim, weapon: 'M4A1', headshot, ttl: 5.5, self: killer === 'YOU' || victim === 'YOU' })
+    if (state.killfeed.length > 5) state.killfeed.shift()
+  }
   let player: ReturnType<typeof createPlayerController> | undefined, viewmodel: ReturnType<typeof createTacticalViewmodel> | undefined
   let renderMap: ReturnType<typeof partitionMap> | undefined
   let activeMap: LoadedMap | undefined
@@ -113,6 +128,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   let frame = 0, last = performance.now(), fpsTime = 0, frames = 0, elapsed = 0, disposed = false
   function reset() {
     impacts.reset(); particles.reset(); tracers.reset(); playerShotCount = 0
+    state.killfeed.splice(0, state.killfeed.length)
     Object.assign(state, { health: 100, ammo: M4.magazine, reserve: 120, kills: 0, total: 5, seconds: 120, result: '', reloading: false, spread: .0015, reloadProgress: 0, hit: 0, hurt: 0, message: '清除地图内的 5 名敌人' })
     camera.position.copy(world?.spawn || new T.Vector3()).add(new T.Vector3(0, 1.65, 0)); player?.reset(); yaw = pitch = elapsed = reloadTimer = shotTimer = flashTimer = stepTimer = movementSpeed = 0; firing = false; keys.clear(); direction.set(0, 0, 0); handling.reset(); viewmodel?.reset(); camera.rotation.set(0, 0, 0)
     enemies.forEach((e, i) => { e.health = 100; e.operator.reset(); e.root.visible = true; e.root.position.copy(e.home); e.cooldown = 2.5 + i * .3; e.path = []; e.pathTimer = i * .23 })
@@ -167,7 +183,12 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       enemy.health -= headshot ? 100 : 34; state.hit = .15; audio.play('hit')
       state.message = headshot ? '爆头命中' : '命中目标'
       enemy.operator.react(enemy.health <= 0 ? 'death' : 'hit')
-      if (enemy.health <= 0) { state.kills++; state.message = headshot ? '爆头击杀 +1' : '击杀 +1'; if (state.kills === state.total) finish('行动成功') }
+      if (enemy.health <= 0) {
+        state.kills++
+        state.message = headshot ? '爆头击杀 +1' : '击杀 +1'
+        pushKill('YOU', enemy.name, headshot)
+        if (state.kills === state.total) finish('行动成功')
+      }
     }
   }
   function tick(now: number) {
@@ -217,6 +238,10 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       if (firing && state.active) shoot()
       else shotTimer = Math.max(0, shotTimer)
       impacts.update(dt); particles.update(dt); tracers.update(dt)
+      for (let i = state.killfeed.length - 1; i >= 0; i--) {
+        state.killfeed[i]!.ttl -= dt
+        if (state.killfeed[i]!.ttl <= 0) state.killfeed.splice(i, 1)
+      }
       state.spread = rifleSpread(movementSpeed, !!player?.grounded, handling.heat)
       camera.rotation.set(T.MathUtils.clamp(pitch + handling.pitch, -1.48, 1.48), yaw + handling.yaw, 0)
       for (const enemy of enemies) {
@@ -248,7 +273,10 @@ export function createCombat(host: HTMLElement, state: CombatState) {
           const hitPlayer = Math.random() < .65
           const tracerEnd = camera.position.clone().add(new T.Vector3((Math.random() - .5) * (hitPlayer ? .25 : 1.1), -.15 + (Math.random() - .5) * .35, (Math.random() - .5) * (hitPlayer ? .25 : 1.1)))
           tracers.spawn(origin, tracerEnd, { enemy: true })
-          if (hitPlayer) { state.health = Math.max(0, state.health - 9); state.hurt = .25; if (!state.health) finish('行动失败') }
+          if (hitPlayer) {
+            state.health = Math.max(0, state.health - 9); state.hurt = .25
+            if (!state.health) { pushKill(enemy.name, 'YOU', false); finish('行动失败') }
+          }
         }
       }
       if (state.ammo === 0 && state.reserve === 0 && !state.result) finish('弹药耗尽 · 行动结束')
@@ -378,7 +406,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       for (const [index, position] of world.enemySpawns.entries()) {
         const operator = createOperator(body, clips, rifleAsset.scene, 2)
         operator.root.position.copy(position); operator.root.traverse(o => { o.userData.enemyIndex = index }); scene.add(operator.root)
-        enemies.push({ root: operator.root, operator, home: position.clone(), health: 100, cooldown: 2.5, path: [], pathTimer: 0 })
+        enemies.push({ name: `BOT 0${index + 1}`, root: operator.root, operator, home: position.clone(), health: 100, cooldown: 2.5, path: [], pathTimer: 0 })
       }
       previewOperator = createOperator(body, clips, rifleAsset.scene, skinIndex); preview.add(previewOperator.root)
       viewmodel = createTacticalViewmodel(rifleAsset.scene, skinIndex); weaponCamera.add(viewmodel.root)
