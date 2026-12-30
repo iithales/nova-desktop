@@ -22,9 +22,19 @@ export interface CombatState {
 }
 type Enemy = { root: T.Group; health: number; cooldown: number; operator: Operator; home: T.Vector3; path: T.Vector3[]; pathTimer: number }
 export function createCombat(host: HTMLElement, state: CombatState) {
-  const renderer = new T.WebGLRenderer({ antialias: true })
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1)); renderer.outputEncoding = T.sRGBEncoding
+  const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+  const dpr = () => Math.max(1, window.devicePixelRatio || 1)
+  const targetPixelRatio = (preset: string) => {
+    const ratio = dpr()
+    if (preset === 'low') return Math.min(ratio, .9)
+    if (preset === 'balanced') return Math.min(ratio, 1.5)
+    if (preset === 'high') return Math.min(ratio, 2)
+    return Math.min(ratio, 1.25)
+  }
+  let quality = 'auto', renderScale = targetPixelRatio('auto'), slowSeconds = 0, fastSeconds = 0, backgroundDirty = true, previewElapsed = 0
+  renderer.setPixelRatio(renderScale); renderer.outputEncoding = T.sRGBEncoding
   renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.1
+  state.renderScale = Math.round(renderScale * 100)
   host.appendChild(renderer.domElement)
   const scene = new T.Scene(); scene.matrixAutoUpdate = false; scene.background = new T.Color('#9aaeb7'); scene.fog = new T.Fog('#9aaeb7', 65, 200)
   const camera = new T.PerspectiveCamera(M4.fov, 1, .05, 300); camera.rotation.order = 'YXZ'; scene.add(camera)
@@ -34,7 +44,6 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const impacts = createImpacts(scene)
   let player: ReturnType<typeof createPlayerController> | undefined, viewmodel: ReturnType<typeof createTacticalViewmodel> | undefined
   let renderMap: ReturnType<typeof partitionMap> | undefined
-  let quality = "auto", renderScale = 1, slowSeconds = 0, fastSeconds = 0, backgroundDirty = true, previewElapsed = 0
   let environment: T.Texture | undefined
   let world: GameWorld | undefined, previewOperator: Operator | undefined, skinIndex = 0
   const loadedAssets: T.Object3D[] = []
@@ -109,10 +118,16 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     if (fpsTime >= .5) {
       state.fps = Math.round(frames / fpsTime)
       if (quality === 'auto' && state.active && elapsed > 4) {
-        slowSeconds = state.fps < 48 ? slowSeconds + fpsTime : 0
-        fastSeconds = state.fps > 58 ? fastSeconds + fpsTime : 0
-        if (slowSeconds >= 2 && renderScale > .65) { renderScale = Math.max(.65, renderScale - .1); renderer.setPixelRatio(renderScale); slowSeconds = 0 }
-        else if (fastSeconds >= 10 && renderScale < 1) { renderScale = Math.min(1, renderScale + .05); renderer.setPixelRatio(renderScale); fastSeconds = 0 }
+        const autoMax = Math.min(dpr(), 1.5)
+        slowSeconds = state.fps < 42 ? slowSeconds + fpsTime : 0
+        fastSeconds = state.fps >= 56 ? fastSeconds + fpsTime : 0
+        if (slowSeconds >= 3 && renderScale > .8) {
+          renderScale = Math.max(.8, Math.round((renderScale - .08) * 100) / 100)
+          renderer.setPixelRatio(renderScale); slowSeconds = 0; backgroundDirty = true
+        } else if (fastSeconds >= 6 && renderScale < autoMax) {
+          renderScale = Math.min(autoMax, Math.round((renderScale + .08) * 100) / 100)
+          renderer.setPixelRatio(renderScale); fastSeconds = 0; backgroundDirty = true
+        }
       }
       state.renderScale = Math.round(renderScale * 100); frames = fpsTime = 0
     }
@@ -193,7 +208,16 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       if (w && h) { const size = previewRenderer.getSize(new T.Vector2()); if (size.x !== w || size.y !== h) previewRenderer.setSize(w, h, false); previewCamera.aspect = w / h; previewCamera.updateProjectionMatrix(); previewRenderer.render(previewScene, previewCamera) }
     }
   }
-  const resize = () => { backgroundDirty = true; camera.aspect = host.clientWidth / host.clientHeight; camera.updateProjectionMatrix(); weaponCamera.aspect = camera.aspect; weaponCamera.updateProjectionMatrix(); renderer.setSize(host.clientWidth, host.clientHeight) }
+  const resize = () => {
+    backgroundDirty = true
+    if (quality !== 'auto') renderScale = targetPixelRatio(quality)
+    else renderScale = Math.min(renderScale, Math.min(dpr(), 1.5))
+    renderer.setPixelRatio(renderScale)
+    state.renderScale = Math.round(renderScale * 100)
+    camera.aspect = host.clientWidth / host.clientHeight; camera.updateProjectionMatrix()
+    weaponCamera.aspect = camera.aspect; weaponCamera.updateProjectionMatrix()
+    renderer.setSize(host.clientWidth, host.clientHeight)
+  }
   const lock = () => {
     if (document.pointerLockElement === renderer.domElement) state.active = true
     else if (state.active) pause()
@@ -266,7 +290,13 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   return {
     start,
     reconnect() { network?.reconnect() },
-    quality(value: string) { quality = value; slowSeconds = fastSeconds = 0; renderScale = value === 'low' ? .75 : value === 'high' ? Math.min(devicePixelRatio, 1.5) : 1; renderer.setPixelRatio(renderScale); backgroundDirty = true },
+    quality(value: string) {
+      quality = value; slowSeconds = fastSeconds = 0
+      renderScale = targetPixelRatio(value)
+      renderer.setPixelRatio(renderScale)
+      state.renderScale = Math.round(renderScale * 100)
+      backgroundDirty = true
+    },
     preview(element: HTMLElement) { previewRenderer = new T.WebGLRenderer({ antialias: true }); previewRenderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); previewRenderer.outputEncoding = T.sRGBEncoding; previewRenderer.toneMapping = T.ACESFilmicToneMapping; previewRenderer.domElement.style.cssText = 'width:100%;height:100%;display:block'; element.appendChild(previewRenderer.domElement) },
     skin(index: number) { skinIndex = index; previewOperator?.setSkin(index); viewmodel?.setSkin(index) },
     mute(value: boolean) { audio.muted = value },
