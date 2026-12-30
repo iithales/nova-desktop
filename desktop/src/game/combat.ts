@@ -10,6 +10,7 @@ import { prepareWorld, type GameWorld } from './world'
 import { createTacticalOperator as createOperator, createTacticalViewmodel, prepareTacticalAsset } from './tactical'
 import { partitionMap } from './map-render'
 import { upgradeMapMaterials } from './map-materials'
+import { createAtmosphericSky, SKY_PRESETS } from './sky'
 import { retargetOperatorAnimations } from './operator-rig'
 type Operator = ReturnType<typeof createOperator>
 import { connectPlayers } from './multiplayer'
@@ -37,11 +38,14 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.02
   state.renderScale = Math.round(renderScale * 100)
   host.appendChild(renderer.domElement)
-  const scene = new T.Scene(); scene.matrixAutoUpdate = false; scene.background = new T.Color('#9aaeb7'); scene.fog = new T.Fog('#9aaeb7', 65, 200)
-  const camera = new T.PerspectiveCamera(M4.fov, 1, .05, 300); camera.rotation.order = 'YXZ'; scene.add(camera)
+  const scene = new T.Scene(); scene.matrixAutoUpdate = false
+  const camera = new T.PerspectiveCamera(M4.fov, 1, .05, 320); camera.rotation.order = 'YXZ'; scene.add(camera)
   const hemiLight = new T.HemisphereLight(0x9ec6ef, 0x6e5c46, .52); scene.add(hemiLight)
   const sun = new T.DirectionalLight(0xfff1d6, 2.35); sun.position.set(36, 52, 26); scene.add(sun)
   const fillBounce = new T.DirectionalLight(0x8bb6e8, .28); fillBounce.position.set(-28, 16, -24); scene.add(fillBounce)
+  const sky = createAtmosphericSky(sun.position, SKY_PRESETS.desert)
+  sky.applyPreset(SKY_PRESETS.desert, scene)
+  scene.add(sky.mesh)
   const audio = new CombatAudio(), handling = createRifleHandling(), enemies: Enemy[] = []
   const impacts = createImpacts(scene)
   let player: ReturnType<typeof createPlayerController> | undefined, viewmodel: ReturnType<typeof createTacticalViewmodel> | undefined
@@ -200,7 +204,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       peer.operator.update(dt, t.animation !== 'idle')
     }
     // Static map nodes have matrixAutoUpdate disabled; camera and animated actors still need world matrices each frame.
-    if (state.active || backgroundDirty) { scene.updateMatrixWorld(); renderer.render(scene, camera); backgroundDirty = false; state.triangles = renderer.info.render.triangles }
+    if (state.active || backgroundDirty) { sky.update(camera.position); scene.updateMatrixWorld(); renderer.render(scene, camera); backgroundDirty = false; state.triangles = renderer.info.render.triangles }
     if (viewmodel && state.active) { renderer.autoClear = false; renderer.clearDepth(); renderer.render(weaponScene, weaponCamera); renderer.autoClear = true }
     previewElapsed = state.active ? 0 : Math.min(previewElapsed + dt, .1)
     if (previewRenderer && !state.active && previewElapsed >= 1 / 30) {
@@ -313,7 +317,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       window.removeEventListener('resize', resize); window.removeEventListener('blur', blur); document.removeEventListener('pointerlockchange', lock)
       window.removeEventListener('mousemove', move); window.removeEventListener('mousedown', down); window.removeEventListener('mouseup', up)
       window.removeEventListener('keydown', keydown); window.removeEventListener('keyup', keyup); host.removeEventListener('contextmenu', context)
-      previewRenderer?.dispose(); previewRenderer?.domElement.remove(); enemies.forEach(e => e.operator.dispose()); previewOperator?.dispose(); world?.tree.dispose(); renderMap?.dispose(); environment?.dispose(); disposeAssets(); viewmodel?.dispose(); renderer.dispose(); renderer.domElement.remove()
+      previewRenderer?.dispose(); previewRenderer?.domElement.remove(); enemies.forEach(e => e.operator.dispose()); previewOperator?.dispose(); world?.tree.dispose(); renderMap?.dispose(); sky.dispose(); environment?.dispose(); disposeAssets(); viewmodel?.dispose(); renderer.dispose(); renderer.domElement.remove()
     },
   }
 }
