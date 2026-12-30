@@ -234,9 +234,14 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
   const hand = rig.getObjectByName('Hand_L')!, controlPosition = control.position.clone(), controlRotation = control.quaternion.clone()
   const upperRotation = upper.quaternion.clone(), forearmRotation = forearm.quaternion.clone()
   root.updateMatrixWorld(true)
-  // The imported FPS rig has independent hand controllers, so explicitly solve
-  // the arm chain too. Moving only the controller would detach the wrist.
-  const wrist = new T.Object3D(); wrist.name = 'FPLeftWristEnd'; wrist.position.copy(hand.getWorldPosition(new T.Vector3())); wrist.updateMatrixWorld(true); forearm.attach(wrist)
+  // Capture the artist's authored elbow plane so reload IK enters/exits with zero twist snap.
+  const bindUpper = upper.getWorldPosition(new T.Vector3())
+  const bindFore = forearm.getWorldPosition(new T.Vector3())
+  const bindHand = hand.getWorldPosition(new T.Vector3())
+  const bindAxis = bindHand.clone().sub(bindUpper).normalize()
+  const bindProj = bindUpper.clone().addScaledVector(bindAxis, bindFore.clone().sub(bindUpper).dot(bindAxis))
+  const bindPoleLocal = rig.worldToLocal(bindFore.clone().sub(bindProj).normalize().multiplyScalar(.45).add(bindFore))
+  const wrist = new T.Object3D(); wrist.name = 'FPLeftWristEnd'; wrist.position.copy(bindHand); wrist.updateMatrixWorld(true); forearm.attach(wrist)
   const wristTarget = new T.Vector3(), restingWrist = new T.Vector3(), pole = new T.Vector3(), position = new T.Vector3(), target = new T.Vector3()
   const flashGeometry = new T.PlaneGeometry(.12, .12)
   const flashSideGeometry = new T.PlaneGeometry(.16, .06)
@@ -271,7 +276,8 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
   })
   let casingIndex = 0, smokeIndex = 0
   let swayX = 0, swayY = 0, movement = 0, landDip = 0
-  root.position.set(.125, -.138, -.15)
+  const baseX = .116, baseY = -.128, baseZ = -.155
+  root.position.set(baseX, baseY, baseZ)
   return {
     root, setSkin,
     land(strength = 1) { landDip = Math.min(.022, landDip + .016 * strength) },
@@ -288,7 +294,7 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
       smoke.sprite.scale.setScalar(.03); smoke.mat.opacity = .24
     },
     look(x: number, y: number) { swayX = T.MathUtils.clamp(swayX + x * .00009, -.018, .018); swayY = T.MathUtils.clamp(swayY + y * .00007, -.014, .014) },
-    reset() { swayX = swayY = movement = landDip = 0; casings.forEach(c => { c.life = 0; c.mesh.visible = false }); smokes.forEach(s => { s.active = false; s.sprite.visible = false }); root.position.set(.125, -.138, -.15); root.rotation.set(0, 0, 0) },
+    reset() { swayX = swayY = movement = landDip = 0; casings.forEach(c => { c.life = 0; c.mesh.visible = false }); smokes.forEach(s => { s.active = false; s.sprite.visible = false }); root.position.set(baseX, baseY, baseZ); root.rotation.set(0, 0, 0) },
     update(dt: number, moving: boolean, kick: number, reloadRemaining: number, fire: boolean, time: number) {
       const pose = reloadPose(reloadRemaining)
       for (const casing of casings) if (casing.life > 0) {
@@ -306,27 +312,30 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
       movement += ((moving ? 1 : 0) - movement) * (1 - Math.exp(-10 * dt))
       swayX *= Math.exp(-12 * dt); swayY *= Math.exp(-12 * dt); landDip *= Math.exp(-11 * dt)
       const bobX = Math.sin(time * 9) * .0032 * movement, bobY = Math.cos(time * 18) * .0022 * movement
-      target.set(.125 + swayX + bobX - pose.lower * .025, -.138 + swayY + bobY - landDip + pose.lower * .03, -.15 + kick * .95 - pose.lower * .07)
+      target.set(baseX + swayX + bobX - pose.lower * .022, baseY + swayY + bobY - landDip + pose.lower * .026, baseZ + kick * .95 - pose.lower * .045)
       root.position.lerp(target, 1 - Math.exp(-26 * dt))
       root.rotation.set(kick * .85 - landDip * 1.4 + pose.lower * .1, -swayX * .85 + pose.lower * .4, -.025 - kick * .28 + pose.lower * .35)
       magazine.position.copy(magazinePosition); magazine.position.y -= .34 * pose.magazine
       handle.position.copy(handlePosition); handle.position.z += .075 * pose.bolt
       upper.quaternion.copy(upperRotation); forearm.quaternion.copy(forearmRotation)
       control.position.copy(controlPosition); control.quaternion.copy(controlRotation)
-      control.quaternion.multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), -.65 * pose.reach - .7 * pose.bolt))
-      root.updateMatrixWorld(true)
-      control.getWorldPosition(restingWrist)
-      magazineGrip.getWorldPosition(wristTarget)
-      // Grip the side of the magazine, and keep hand + magazine together during removal/insertion.
-      position.set(-.075, -.045, .07).applyQuaternion(rig.getWorldQuaternion(new T.Quaternion())).multiplyScalar(.5)
-      wristTarget.add(position); wristTarget.lerpVectors(restingWrist, wristTarget, pose.reach)
-      if (pose.bolt > 0) {
-        handle.getWorldPosition(position); position.x -= .04
-        wristTarget.lerp(position, pose.bolt)
+      // Keep the artist-authored FPS hand/forearm grip untouched unless actively reloading.
+      if (pose.reach > .0001 || pose.bolt > .0001) {
+        control.quaternion.multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), -.65 * pose.reach - .7 * pose.bolt))
+        root.updateMatrixWorld(true)
+        control.getWorldPosition(restingWrist)
+        magazineGrip.getWorldPosition(wristTarget)
+        // Grip the side of the magazine, and keep hand + magazine together during removal/insertion.
+        position.set(-.075, -.045, .07).applyQuaternion(rig.getWorldQuaternion(new T.Quaternion())).multiplyScalar(.5)
+        wristTarget.add(position); wristTarget.lerpVectors(restingWrist, wristTarget, pose.reach)
+        if (pose.bolt > 0) {
+          handle.getWorldPosition(position); position.x -= .04
+          wristTarget.lerp(position, pose.bolt)
+        }
+        control.position.copy(control.parent!.worldToLocal(wristTarget.clone()))
+        pole.copy(bindPoleLocal); rig.localToWorld(pole)
+        solveArm(upper, forearm, wrist, wristTarget, pole)
       }
-      control.position.copy(control.parent!.worldToLocal(wristTarget.clone()))
-      pole.set(-.42, -.25, .3); rig.localToWorld(pole)
-      solveArm(upper, forearm, wrist, wristTarget, pole)
       root.updateMatrixWorld(true)
       flash.visible = fire; flashLight.intensity = fire ? 3.2 : 0
       if (fire) {

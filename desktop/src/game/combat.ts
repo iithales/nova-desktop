@@ -112,7 +112,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const peers = new Map<string, { operator: Operator; target: PlayerState }>()
   const draco = new DRACOLoader().setDecoderPath("/vendor/wasm/")
   const gltf = new GLTFLoader().setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder)
-  const weaponScene = new T.Scene(), weaponCamera = new T.PerspectiveCamera(62, 1, .02, 10)
+  const weaponScene = new T.Scene(), weaponCamera = new T.PerspectiveCamera(68, 1, .015, 10)
   const weaponHemi = new T.HemisphereLight(0x9ec6ef, 0x6e5c46, .75)
   const weaponLight = new T.DirectionalLight(0xfff1d6, 2.2); weaponLight.position.set(2, 3, 2)
   const weaponRim = new T.DirectionalLight(0x9ec6ef, .45); weaponRim.position.set(-2, 1, -2)
