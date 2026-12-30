@@ -169,11 +169,12 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const sunProbeRay = new T.Ray(), sunDirWorld = new T.Vector3(), muzzleLightForward = new T.Vector3()
   let baseWeaponSunIntensity = 2.35, baseWeaponHemiIntensity = .38, sunVisibility = 1
   let wasGrounded = true
-  const previewScene = new T.Scene(); previewScene.background = new T.Color(0x151a20)
-  previewScene.add(new T.HemisphereLight(0xcceaff, 0x56615b, 2))
-  const rim = new T.DirectionalLight(0xffddb0, 2); rim.position.set(-2, 4, 3); previewScene.add(rim)
-  const preview = new T.Group(); preview.position.set(0, -1, 0); previewScene.add(preview)
-  const previewCamera = new T.PerspectiveCamera(35, 1, .1, 20); previewCamera.position.set(0, .25, 4.3); previewCamera.lookAt(0, 0, 0)
+  const previewScene = new T.Scene()
+  previewScene.add(new T.HemisphereLight(0xd2e8ff, 0x6c604e, 1.45))
+  const rim = new T.DirectionalLight(0xfff0d4, 2.2); rim.position.set(-2, 4, 3); previewScene.add(rim)
+  const backRim = new T.DirectionalLight(0x88b4e6, .9); backRim.position.set(2.5, 2.5, -3); previewScene.add(backRim)
+  const preview = new T.Group(); preview.position.set(0, -.96, 0); previewScene.add(preview)
+  const previewCamera = new T.PerspectiveCamera(32, 1, .1, 20); previewCamera.position.set(.06, .18, 4.15); previewCamera.lookAt(0, -.04, 0)
   let previewRenderer: T.WebGLRenderer | undefined
   let tacticalRadar: ReturnType<typeof createTacticalRadar> | undefined
   let radarElapsed = 0
@@ -398,8 +399,17 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       root.rotation.y += Math.atan2(Math.sin(angle - root.rotation.y), Math.cos(angle - root.rotation.y)) * (1 - Math.exp(-15 * dt))
       peer.operator.update(dt, t.animation !== 'idle')
     }
+    // Gentle live cinematic camera drift over the sunlit arena while on the title screen.
+    let menuAnimate = false
+    if (!state.active && !state.started && world) {
+      menuAnimate = true
+      const t = now * .00018
+      const base = world.spawn
+      camera.position.set(base.x + Math.sin(t) * 3.8, base.y + 3.1 + Math.cos(t * 1.3) * .25, base.z - 2.2 + Math.cos(t * .7) * 1.8)
+      camera.lookAt(base.x + Math.sin(t * .8) * 2.5, base.y + 1.5, base.z - 18)
+    }
     // Static map nodes have matrixAutoUpdate disabled; camera and animated actors still need world matrices each frame.
-    const shouldRenderScene = state.active || backgroundDirty
+    const shouldRenderScene = state.active || backgroundDirty || menuAnimate
     const shouldRenderWeapon = !!(viewmodel && state.active)
     if (shouldRenderScene || shouldRenderWeapon) {
       if (state.active && world) {
@@ -652,7 +662,16 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       backgroundDirty = true
     },
     postProcess(enabled: boolean) { postProcessEnabled = enabled; backgroundDirty = true },
-    preview(element: HTMLElement) { previewRenderer = new T.WebGLRenderer({ antialias: true }); previewRenderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); previewRenderer.outputEncoding = T.sRGBEncoding; previewRenderer.toneMapping = T.ACESFilmicToneMapping; previewRenderer.domElement.style.cssText = 'width:100%;height:100%;display:block'; element.appendChild(previewRenderer.domElement) },
+    preview(element: HTMLElement) {
+      previewRenderer = new T.WebGLRenderer({ antialias: true, alpha: true })
+      previewRenderer.setClearColor(0x000000, 0)
+      previewRenderer.setPixelRatio(Math.min(devicePixelRatio, 1.5))
+      previewRenderer.outputEncoding = T.sRGBEncoding
+      previewRenderer.toneMapping = T.ACESFilmicToneMapping
+      previewRenderer.toneMappingExposure = 1.05
+      previewRenderer.domElement.style.cssText = 'width:100%;height:100%;display:block'
+      element.appendChild(previewRenderer.domElement)
+    },
     radar(canvas: HTMLCanvasElement) { tacticalRadar?.dispose(); tacticalRadar = createTacticalRadar(canvas); if (world) tacticalRadar.setWorld(world.cells) },
     skin(index: number) { skinIndex = index; previewOperator?.setSkin(index); viewmodel?.setSkin(index) },
     operatorModel(variant: 'swat' | 'masked') {

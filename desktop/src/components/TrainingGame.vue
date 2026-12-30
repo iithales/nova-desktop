@@ -118,129 +118,164 @@
       </div>
     </footer>
 
-    <!-- Utilitarian CS-Style Deploy / Pause Overlay -->
-    <div v-show="!state.active" class="menu-backdrop">
-      <div class="menu-shell">
-        <aside class="operator-card">
-          <div class="card-header">
-            <span class="kicker">LOADOUT // OPERATOR</span>
-            <span class="badge">CT UNIT</span>
-          </div>
-          <div ref="skinPreview" class="skin-preview" />
-          <div class="operator-footer">
-            <div class="operator-title">
-              <h2>{{ skins[skin] }}</h2>
-              <p>{{ operatorKind === 'swat' ? 'SWAT 护甲特警 · 头盔护目镜' : '蒙面战术干员 · 防弹背心与护膝' }}</p>
-            </div>
-            <div class="model-options">
-              <button :class="{ selected: operatorKind === 'swat' }" :disabled="state.loading" @click="selectOperator('swat')">SWAT 特警</button>
-              <button :class="{ selected: operatorKind === 'masked' }" :disabled="state.loading" @click="selectOperator('masked')">蒙面干员</button>
-            </div>
-            <div class="skin-options">
-              <button v-for="(name, index) in skins" :key="name" :class="{ selected: skin === index }" @click="selectSkin(index)">{{ name }}</button>
-            </div>
-          </div>
-        </aside>
+    <!-- Authentic Counter-Strike Live-3D Overlay Menu -->
+    <div v-show="!state.active" class="cs-menu">
+      <div class="cs-scrim" aria-hidden="true" />
 
-        <section class="briefing-card">
-          <div class="card-header">
-            <span class="kicker">NOVA TACTICAL // {{ state.mapTag }}</span>
-            <span class="net-pill">{{ state.connection }}</span>
-          </div>
+      <!-- Full-height transparent 3D operator standing over live 3D arena -->
+      <div class="cs-agent-stage" aria-hidden="true">
+        <div ref="skinPreview" class="cs-agent-canvas" />
+      </div>
 
-          <div class="briefing-hero">
-            <h1>{{ state.result || (state.started ? 'MATCH PAUSED' : 'TACTICAL DEPLOY') }}</h1>
-            <p class="briefing-sub">
-              {{ state.result ? `击杀 ${state.kills} / ${state.total} · 剩余生命 ${state.health} HP` : '120 秒内清除 5 名敌方目标。利用掩体短停点射，连射注意压枪控制散布。' }}
-            </p>
+      <!-- Left-edge translucent Counter-Strike navigation column -->
+      <aside class="cs-rail">
+        <div class="cs-brand">
+          <span class="cs-logo">NOVA</span>
+          <span class="cs-map-sub">{{ state.mapTag }}</span>
+        </div>
+
+        <nav class="cs-tabs" role="tablist">
+          <button :class="{ active: menuTab === 'play' }" @click="menuTab = 'play'">对局</button>
+          <button :class="{ active: menuTab === 'loadout' }" @click="menuTab = 'loadout'">装备</button>
+          <button :class="{ active: menuTab === 'settings' }" @click="menuTab = 'settings'">设置</button>
+        </nav>
+
+        <!-- Tab 1: Play / Pause -->
+        <section v-show="menuTab === 'play'" class="cs-pane">
+          <div v-if="state.result" class="cs-result-banner">
+            <h2>{{ state.result }}</h2>
+            <p>击杀 {{ state.kills }} / {{ state.total }} · 剩余生命 {{ state.health }}</p>
+          </div>
+          <div v-else-if="state.started" class="cs-result-banner">
+            <h2>已暂停</h2>
+            <p>击杀 {{ state.kills }} / {{ state.total }} · 剩余时间 {{ Math.floor(state.seconds / 60) }}:{{ String(state.seconds % 60).padStart(2, '0') }}</p>
           </div>
 
-          <div class="keybind-grid">
-            <div><kbd>W A S D</kbd><span>移动</span></div>
-            <div><kbd>MOUSE</kbd><span>瞄准视角</span></div>
-            <div><kbd>LMB</kbd><span>射击 / 连射</span></div>
-            <div><kbd>R</kbd><span>更换弹匣</span></div>
-            <div><kbd>SHIFT</kbd><span>静步慢走</span></div>
-            <div><kbd>SPACE</kbd><span>跳跃</span></div>
-            <div><kbd>ESC</kbd><span>暂停菜单</span></div>
-            <div><kbd>1 - 4</kbd><span>切换武器</span></div>
-          </div>
-
-          <div class="weapon-picker">
-            <span class="setting-label">武器</span>
-            <div class="weapon-buttons">
-              <button v-for="w in weapons" :key="w.id" :class="{ selected: state.weaponId === w.id }" :disabled="state.loading" @click="game?.weapon(w.id)">
-                {{ w.slot }}. {{ w.name }} <small>{{ w.caliber }}</small>
+          <div class="cs-section">
+            <span class="cs-label">地图选择</span>
+            <div class="cs-map-list">
+              <button
+                v-for="item in maps"
+                :key="item.id"
+                :class="{ active: selectedMap === item.id }"
+                :disabled="state.loading"
+                @click="selectMap(item.id)"
+              >
+                <span class="cs-map-name">{{ item.name }}</span>
+                <span class="cs-map-code">{{ item.tag }}</span>
               </button>
             </div>
           </div>
 
-          <p v-if="failure || state.loadError" class="alert-box" role="alert">{{ failure || state.loadError }}</p>
-
-          <button class="deploy-btn" :disabled="!!failure || state.loading || !!state.loadError" @click="game?.start()">
-            <span>{{ state.loading ? 'LOADING ARENA & ASSETS...' : state.result ? 'PLAY AGAIN' : state.started ? 'RESUME MATCH' : 'DEPLOY TO ARENA' }}</span>
-            <span class="arrow">→</span>
-          </button>
-
-          <div class="settings-bar">
-            <label class="setting-field">
-              <span>地图</span>
-              <select v-model="selectedMap" :disabled="state.loading" @change="game?.map(selectedMap)">
-                <option v-for="item in maps" :key="item.id" :value="item.id">{{ item.name }}</option>
-              </select>
-            </label>
-            <label class="setting-field">
-              <span>画质</span>
-              <select v-model="quality" @change="game?.quality(quality)">
-                <option value="auto">自动</option>
-                <option value="low">流畅</option>
-                <option value="balanced">均衡</option>
-                <option value="high">清晰</option>
-              </select>
-            </label>
-            <div class="setting-actions">
-              <button :class="{ 'toggle-on': postFx && quality !== 'low' }" :disabled="quality === 'low'" @click="togglePostFx">
-                后处理：{{ postFx && quality !== 'low' ? '开' : '关' }}
-              </button>
-              <button @click="game?.reconnect()" :disabled="state.loading">重新连接</button>
-              <button @click="toggleMute">{{ muted ? '声音：关闭' : '声音：开启' }}</button>
+          <div class="cs-section">
+            <span class="cs-label">当前配备</span>
+            <div class="cs-summary-line">
+              <span>{{ state.weaponName }} · {{ state.weaponCaliber }}</span>
+              <span class="muted">{{ operatorKind === 'swat' ? 'SWAT 特警' : '蒙面干员' }} / {{ skins[skin] }}</span>
             </div>
           </div>
 
-          <div class="crosshair-bar">
-            <span class="setting-label">准星</span>
-            <div class="swatch-group">
+          <p v-if="failure || state.loadError" class="cs-error" role="alert">{{ failure || state.loadError }}</p>
+
+          <div class="cs-actions">
+            <button class="cs-play-btn" :disabled="!!failure || state.loading || !!state.loadError" @click="game?.start()">
+              {{ state.loading ? '正在加载资源...' : state.result ? '再来一局' : state.started ? '继续游戏' : '开始游戏' }}
+            </button>
+          </div>
+        </section>
+
+        <!-- Tab 2: Loadout (Weapons + Operator + Skins) -->
+        <section v-show="menuTab === 'loadout'" class="cs-pane">
+          <div class="cs-section">
+            <span class="cs-label">武器选择（局内按 1–4 切换）</span>
+            <div class="cs-list">
+              <button
+                v-for="w in weapons"
+                :key="w.id"
+                :class="{ active: state.weaponId === w.id }"
+                :disabled="state.loading"
+                @click="game?.weapon(w.id)"
+              >
+                <span>{{ w.slot }}. {{ w.name }}</span>
+                <span class="muted">{{ w.caliber }}</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="cs-section">
+            <span class="cs-label">干员模型</span>
+            <div class="cs-row-2">
+              <button :class="{ active: operatorKind === 'swat' }" :disabled="state.loading" @click="selectOperator('swat')">SWAT 特警</button>
+              <button :class="{ active: operatorKind === 'masked' }" :disabled="state.loading" @click="selectOperator('masked')">蒙面干员</button>
+            </div>
+          </div>
+
+          <div class="cs-section">
+            <span class="cs-label">作战涂装</span>
+            <div class="cs-row-3">
+              <button v-for="(name, index) in skins" :key="name" :class="{ active: skin === index }" @click="selectSkin(index)">{{ name }}</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tab 3: Settings (Graphics, Crosshair, Audio, Keybinds, Credits) -->
+        <section v-show="menuTab === 'settings'" class="cs-pane cs-pane-scroll">
+          <div class="cs-section">
+            <span class="cs-label">画面与性能</span>
+            <div class="cs-row-4">
+              <button v-for="opt in qualityOptions" :key="opt.value" :class="{ active: quality === opt.value }" @click="setQuality(opt.value)">{{ opt.label }}</button>
+            </div>
+            <div class="cs-row-2" style="margin-top: 6px;">
+              <button :class="{ active: postFx && quality !== 'low' }" :disabled="quality === 'low'" @click="togglePostFx">
+                画面增强：{{ postFx && quality !== 'low' ? '开' : '关' }}
+              </button>
+              <button :class="{ active: !muted }" @click="toggleMute">
+                声音：{{ muted ? '关闭' : '开启' }}
+              </button>
+            </div>
+          </div>
+
+          <div class="cs-section">
+            <span class="cs-label">准星设置</span>
+            <div class="cs-swatches">
               <button
                 v-for="preset in crosshairColors"
                 :key="preset.value"
-                class="swatch"
+                class="cs-swatch"
                 :class="{ active: crosshair.color === preset.value }"
                 :style="{ background: preset.value }"
                 :title="preset.label"
                 @click="crosshair.color = preset.value"
               />
             </div>
-            <button :class="{ 'toggle-on': crosshair.dynamic }" @click="crosshair.dynamic = !crosshair.dynamic">
-              {{ crosshair.dynamic ? '动态散布' : '静态准星' }}
-            </button>
-            <button :class="{ 'toggle-on': crosshair.dot }" @click="crosshair.dot = !crosshair.dot">
-              中心点：{{ crosshair.dot ? '开' : '关' }}
-            </button>
-            <button :class="{ 'toggle-on': crosshair.outline }" @click="crosshair.outline = !crosshair.outline">
-              描边：{{ crosshair.outline ? '开' : '关' }}
-            </button>
+            <div class="cs-row-3" style="margin-top: 8px;">
+              <button :class="{ active: crosshair.dynamic }" @click="crosshair.dynamic = !crosshair.dynamic">{{ crosshair.dynamic ? '动态' : '静态' }}</button>
+              <button :class="{ active: crosshair.dot }" @click="crosshair.dot = !crosshair.dot">中心点</button>
+              <button :class="{ active: crosshair.outline }" @click="crosshair.outline = !crosshair.outline">描边</button>
+            </div>
           </div>
 
-          <div class="briefing-foot">
-            <span>渲染比例 {{ state.renderScale }}% · {{ Math.round(state.triangles / 1000) }}K 三角面</span>
-            <details class="asset-credits">
-              <summary>模型来源与许可</summary>
-              <p>战术人物：DanlyVostok；动作源：BAMEN / Quaternius / 100STYLE；M4A1：Firewarden3D；手臂：DJMaesen；骨骼：ccransh。</p>
-              <a href="/vendor/tactical/CREDITS.txt" target="_blank" rel="noopener">完整许可说明</a>
-            </details>
+          <div class="cs-section">
+            <span class="cs-label">按键操作</span>
+            <div class="cs-binds">
+              <span><b>WASD</b> 移动</span><span><b>Shift</b> 静步</span>
+              <span><b>左键</b> 射击</span><span><b>R</b> 换弹</span>
+              <span><b>1–4</b> 切枪</span><span><b>Space</b> 跳跃</span>
+              <span><b>Esc</b> 菜单</span><span><b>鼠标</b> 瞄准</span>
+            </div>
+          </div>
+
+          <div class="cs-section">
+            <button style="width: 100%; text-align: left;" :disabled="state.loading" @click="game?.reconnect()">重新连接联机服务</button>
+            <p class="cs-meta">渲染 {{ state.renderScale }}% · {{ Math.round(state.triangles / 1000) }}K 面 · <a href="/vendor/tactical/CREDITS.txt" target="_blank" rel="noopener">资源许可</a></p>
           </div>
         </section>
-      </div>
+
+        <div class="cs-rail-foot">
+          <span class="cs-dot" :class="{ online: state.connection.includes('已连接') }" />
+          <span>{{ state.connection }}</span>
+        </div>
+      </aside>
     </div>
   </main>
 </template>
@@ -252,11 +287,20 @@ import { WEAPONS } from '../game/handling'
 import { DEFAULT_MAP_ID, MAPS, type MapId } from '../game/maps'
 import { operatorSkins } from '../game/skins'
 
+const menuTab = ref<'play' | 'loadout' | 'settings'>('play')
 const quality = ref('auto')
+const qualityOptions = [
+  { value: 'auto', label: '自动' },
+  { value: 'low', label: '流畅' },
+  { value: 'balanced', label: '均衡' },
+  { value: 'high', label: '清晰' },
+] as const
 const postFx = ref(true)
 const maps = MAPS
 const weapons = WEAPONS
 const selectedMap = ref<MapId>(DEFAULT_MAP_ID)
+function selectMap(id: MapId) { selectedMap.value = id; game?.map(id) }
+function setQuality(value: string) { quality.value = value; game?.quality(value) }
 const viewport = ref<HTMLDivElement>()
 const muted = ref(false)
 const failure = ref('')
@@ -480,122 +524,128 @@ onUnmounted(() => game?.dispose())
 .ammo-row strong { font-size: 34px; font-weight: 700; line-height: 1; }
 .reserve { font-size: 15px; color: #8e9ba8; }
 
-/* Utilitarian CS-Style Overlay Menu */
-.menu-backdrop {
+/* Authentic Live-3D Counter-Strike Sidebar Menu */
+.cs-menu {
   position: absolute; inset: 0;
-  display: flex; justify-content: center; align-items: center;
-  padding: 20px; overflow: auto;
-  background: rgba(8, 11, 15, 0.74);
+  display: flex; align-items: stretch;
+  pointer-events: auto;
 }
-.menu-shell {
-  display: grid; grid-template-columns: 310px minmax(0, 520px); gap: 16px;
-  max-width: 100%;
+.cs-scrim {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, rgba(10, 12, 16, 0.88) 0%, rgba(10, 12, 16, 0.68) 34%, rgba(10, 12, 16, 0.16) 64%, rgba(10, 12, 16, 0.04) 100%);
 }
-.operator-card, .briefing-card {
-  background: #12161c;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+.cs-agent-stage {
+  position: absolute; right: 6%; bottom: 0; top: 8%;
+  width: min(520px, 48vw);
+  pointer-events: none;
+}
+.cs-agent-canvas { width: 100%; height: 100%; }
+
+.cs-rail {
+  position: relative; z-index: 2;
+  width: min(410px, 92vw);
+  padding: 36px 34px 24px;
   display: flex; flex-direction: column;
 }
-.card-header {
+.cs-brand { display: flex; align-items: baseline; gap: 12px; margin-bottom: 24px; }
+.cs-logo {
+  font-size: 34px; font-weight: 900; letter-spacing: .16em; line-height: 1;
+  color: #f3f6f9; text-shadow: 0 2px 16px rgba(0, 0, 0, 0.6);
+}
+.cs-map-sub { font-size: 11px; font-weight: 600; letter-spacing: .18em; color: rgba(220, 228, 236, 0.6); }
+
+.cs-tabs {
+  display: flex; gap: 22px; margin-bottom: 24px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+.cs-tabs button {
+  background: transparent; padding: 8px 0 11px;
+  font-size: 14px; font-weight: 600; letter-spacing: .08em;
+  color: rgba(224, 230, 238, 0.56);
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.cs-tabs button:hover { background: transparent; color: #ffffff; }
+.cs-tabs button.active { color: #ffffff; border-bottom-color: #4caf50; }
+
+.cs-pane { display: flex; flex-direction: column; gap: 20px; flex: 1; min-height: 0; }
+.cs-pane-scroll { overflow-y: auto; padding-right: 4px; }
+
+.cs-result-banner h2 { margin: 0 0 4px; font-size: 24px; font-weight: 800; letter-spacing: .04em; }
+.cs-result-banner p { margin: 0; font-size: 13px; color: rgba(224, 232, 240, 0.72); }
+
+.cs-section { display: flex; flex-direction: column; gap: 8px; }
+.cs-label { font-size: 11px; font-weight: 600; letter-spacing: .12em; color: rgba(210, 220, 230, 0.56); }
+
+.cs-map-list, .cs-list { display: flex; flex-direction: column; gap: 4px; }
+.cs-map-list button, .cs-list button {
   display: flex; justify-content: space-between; align-items: center;
-  padding: 10px 16px;
-  background: #0d1116;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 10px 12px; text-align: left; font-size: 13px; font-weight: 600;
+  background: rgba(255, 255, 255, 0.05);
+  border-left: 2px solid transparent;
 }
-.kicker { font-size: 10px; font-weight: 700; letter-spacing: .2em; color: #9aa7b5; }
-.badge { font-size: 10px; font-weight: 700; letter-spacing: .14em; color: #5fa2d6; }
-.net-pill { font-size: 11px; color: #aab7c4; }
-
-.skin-preview { height: 360px; background: radial-gradient(circle at 50% 35%, #222a33, #11151b 75%); }
-.operator-footer { padding: 14px 16px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
-.operator-title h2 { margin: 0 0 4px; font-size: 19px; font-weight: 700; }
-.operator-title p { margin: 0 0 12px; font-size: 12px; color: #8c98a5; }
-.model-options { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 6px; }
-.model-options button { font-size: 11px; padding: 6px 4px; background: #141920; }
-.model-options .selected { border-color: #5fa2d6; color: #9fd0f5; background: #16222e; }
-.skin-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.skin-options button { font-size: 11px; padding: 7px 4px; background: #181e26; }
-.skin-options .selected { border-color: #d9a441; color: #f4cc77; background: #222019; }
-
-.briefing-hero { padding: 22px 24px 14px; }
-.briefing-hero h1 { margin: 0 0 8px; font-size: 30px; font-weight: 800; letter-spacing: .04em; }
-.briefing-sub { margin: 0; font-size: 13px; line-height: 1.65; color: #aeb9c4; }
-
-.keybind-grid {
-  display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 16px;
-  margin: 4px 24px 18px; padding: 14px;
-  background: #0e1217; border: 1px solid rgba(255, 255, 255, 0.08);
-  font-size: 12px; color: #b7c2cd;
+.cs-map-list button.active, .cs-list button.active {
+  background: rgba(255, 255, 255, 0.14);
+  border-left-color: #4caf50; color: #ffffff;
 }
-.keybind-grid > div { display: flex; align-items: center; gap: 8px; }
-kbd {
-  display: inline-block; min-width: 56px; text-align: center;
-  padding: 2px 6px; font-size: 10px; font-weight: 700; letter-spacing: .06em;
-  color: #edf1f5; background: #1a2028; border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 2px;
+.cs-map-code, .muted { font-size: 11px; font-weight: 500; color: rgba(210, 220, 230, 0.55); }
+
+.cs-summary-line {
+  display: flex; flex-direction: column; gap: 3px;
+  font-size: 13px; font-weight: 600; color: #e8eef4;
 }
 
-.weapon-picker {
-  margin: 0 24px 14px;
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+.cs-row-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.cs-row-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.cs-row-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.cs-row-2 button, .cs-row-3 button, .cs-row-4 button {
+  padding: 8px 6px; font-size: 12px; font-weight: 600;
+  background: rgba(255, 255, 255, 0.06);
 }
-.weapon-buttons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; flex: 1; }
-.weapon-buttons button { font-size: 11px; padding: 7px 6px; background: #141920; text-align: center; }
-.weapon-buttons button small { display: block; font-size: 9px; color: #7f8d9a; margin-top: 2px; }
-.weapon-buttons button.selected { border-color: #d9a441; color: #f4cc77; background: #222019; }
-.weapon-buttons button.selected small { color: #d6b672; }
-
-.alert-box {
-  margin: 0 24px 14px; padding: 10px 12px;
-  background: rgba(190, 48, 42, 0.18); border: 1px solid rgba(226, 76, 69, 0.5);
-  color: #ffb8b3; font-size: 12px;
+.cs-row-2 button.active, .cs-row-3 button.active, .cs-row-4 button.active {
+  background: rgba(76, 175, 80, 0.24);
+  box-shadow: inset 0 -2px 0 #4caf50;
+  color: #ffffff;
 }
 
-.deploy-btn {
-  margin: 0 24px; padding: 14px 18px;
-  display: flex; justify-content: space-between; align-items: center;
-  background: #d9a441; color: #0e1216; border: 0;
-  font-size: 14px; font-weight: 800; letter-spacing: .12em;
+.cs-error {
+  margin: 0; padding: 10px 12px; font-size: 12px;
+  background: rgba(210, 48, 42, 0.24); color: #ffc0bc;
 }
-.deploy-btn:hover:not(:disabled) { background: #e6b454; }
-.deploy-btn .arrow { font-size: 18px; line-height: 1; }
 
-.settings-bar {
-  margin: 16px 24px 0; padding: 12px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
-  font-size: 12px;
+.cs-actions { margin-top: auto; padding-top: 8px; }
+.cs-play-btn {
+  width: 100%; padding: 14px 18px;
+  background: #3d8b40; color: #ffffff;
+  font-size: 16px; font-weight: 800; letter-spacing: .12em;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
-.setting-field { display: flex; align-items: center; gap: 8px; color: #a7b4c0; }
-.setting-actions { display: flex; gap: 8px; }
-.setting-actions button.toggle-on { border-color: #d9a441; color: #f4cc77; background: #222019; }
-.crosshair-bar {
-  margin: 0 24px; padding: 10px 0 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  font-size: 11px;
-}
-.setting-label { color: #a7b4c0; font-size: 12px; margin-right: 2px; }
-.swatch-group { display: flex; gap: 6px; margin-right: 4px; }
-.swatch {
-  width: 18px; height: 18px; padding: 0; border-radius: 2px;
-  border: 2px solid rgba(0, 0, 0, 0.55);
-}
-.swatch.active { border-color: #ffffff; box-shadow: 0 0 0 1px #d9a441; }
-.crosshair-bar button.toggle-on { border-color: #d9a441; color: #f4cc77; background: #222019; }
+.cs-play-btn:hover:not(:disabled) { background: #49a14d; }
 
-.briefing-foot {
-  margin-top: auto; padding: 12px 24px 16px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  font-size: 11px; color: #7e8b98; display: flex; flex-direction: column; gap: 8px;
-}
-.asset-credits summary { cursor: pointer; color: #95a4b2; }
-.asset-credits p { margin: 6px 0; line-height: 1.5; }
-.asset-credits a { color: #d9a441; }
+.cs-swatches { display: flex; gap: 8px; }
+.cs-swatch { width: 22px; height: 22px; padding: 0; border: 2px solid rgba(0, 0, 0, 0.5); }
+.cs-swatch.active { outline: 2px solid #ffffff; outline-offset: 1px; }
 
-@media (max-width: 860px) {
-  .menu-shell { grid-template-columns: 1fr; width: min(520px, 100%); }
-  .skin-preview { height: 210px; }
+.cs-binds {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 12px;
+  font-size: 12px; color: rgba(215, 224, 232, 0.72);
+}
+.cs-binds b { color: #ffffff; font-weight: 700; margin-right: 4px; }
+
+.cs-meta { margin: 8px 0 0; font-size: 11px; color: rgba(195, 206, 218, 0.55); }
+.cs-meta a { color: rgba(220, 230, 240, 0.8); text-decoration: underline; }
+
+.cs-rail-foot {
+  margin-top: 18px; padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex; align-items: center; gap: 8px;
+  font-size: 11px; color: rgba(205, 216, 226, 0.65);
+}
+.cs-dot { width: 7px; height: 7px; border-radius: 50%; background: #d69d3a; }
+.cs-dot.online { background: #4caf50; }
+
+@media (max-width: 820px) {
+  .cs-agent-stage { opacity: .3; right: -8%; width: 70vw; }
+  .cs-rail { width: 100%; padding: 22px 20px; }
 }
 @media (max-width: 600px) {
   .hud-bottom { left: 12px; right: 12px; bottom: 12px; }
