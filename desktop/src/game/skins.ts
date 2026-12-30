@@ -6,3 +6,9 @@ export const operatorSkins = [
 ] as const
 
 export function operatorSkin(index: number) { return operatorSkins[index] ?? operatorSkins[0] }
+
+/** High-contrast dark tactical opposing-force palette for crisp silhouette readability on sunlit maps. */
+export const hostileSkin = {
+  uniformTint: [.38, .31, .28] as const,
+  gearTint: [.24, .21, .20] as const,
+}

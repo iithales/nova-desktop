@@ -301,17 +301,18 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       }
       state.spread = rifleSpread(movementSpeed, !!player?.grounded, handling.heat) * activeWeapon().spreadScale
       camera.rotation.set(T.MathUtils.clamp(pitch + handling.pitch * recoilScale, -1.48, 1.48), yaw + handling.yaw * recoilScale, 0)
+      const enemyMuzzle = new T.Vector3()
       for (const enemy of enemies) {
         if (enemy.health <= 0) { enemy.operator.update(dt, false); continue }
         if (!state.active) continue
         const origin = enemy.root.position.clone().add(new T.Vector3(0, 1.5, 0)), target = camera.position.clone().sub(origin), distance = target.length()
-        enemy.root.rotation.y = Math.atan2(target.x, target.z)
         enemy.cooldown -= dt
-        ray.set(origin, target.normalize()); const obstruction = world?.tree.rayIntersect(ray.ray)
+        ray.set(origin, target.clone().normalize()); const obstruction = world?.tree.rayIntersect(ray.ray)
         const visible = !obstruction || obstruction.distance > distance
         enemy.spotted = visible ? 2.4 : Math.max(0, enemy.spotted - dt)
         enemy.fireFlash = Math.max(0, enemy.fireFlash - dt)
         let moving = false
+        let desiredYaw = Math.atan2(target.x, target.z)
         enemy.pathTimer -= dt
         if (distance > 5 || !visible) {
           if (enemy.pathTimer <= 0) { enemy.path = world?.path(enemy.root.position, player?.position || camera.position) || []; enemy.pathTimer = 1.5 }
@@ -320,18 +321,23 @@ export function createCombat(host: HTMLElement, state: CombatState) {
             const delta = waypoint.clone().sub(enemy.root.position)
             if (delta.length() < .2) enemy.path.shift()
             else {
+              if (!visible && (delta.x * delta.x + delta.z * delta.z) > .01) desiredYaw = Math.atan2(delta.x, delta.z)
               const next = enemy.root.position.clone().addScaledVector(delta.normalize(), Math.min(dt * 1.7, enemy.root.position.distanceTo(waypoint)))
               const valid = world?.walk(enemy.root.position, next.x, next.z)
               if (valid) { enemy.root.position.copy(valid); moving = true }
             }
           }
         }
+        const turnRate = visible ? 12 : 7.5
+        const yawDiff = Math.atan2(Math.sin(desiredYaw - enemy.root.rotation.y), Math.cos(desiredYaw - enemy.root.rotation.y))
+        enemy.root.rotation.y += yawDiff * (1 - Math.exp(-turnRate * dt))
         enemy.operator.update(dt, moving)
         if (visible && distance < 30 && enemy.cooldown <= 0) {
           enemy.cooldown = 1.1 + Math.random() * .8; enemy.spotted = 3.0; enemy.fireFlash = .45; enemy.operator.react('shoot'); audio.play('enemy', origin, distance)
           const hitPlayer = Math.random() < .65
+          enemy.operator.muzzleWorldPosition(enemyMuzzle)
           const tracerEnd = camera.position.clone().add(new T.Vector3((Math.random() - .5) * (hitPlayer ? .25 : 1.1), -.15 + (Math.random() - .5) * .35, (Math.random() - .5) * (hitPlayer ? .25 : 1.1)))
-          tracers.spawn(origin, tracerEnd, { enemy: true })
+          tracers.spawn(enemyMuzzle, tracerEnd, { enemy: true })
           if (hitPlayer) {
             state.health = Math.max(0, state.health - 9); state.hurt = .65
             hurtSource = { x: enemy.root.position.x, z: enemy.root.position.z }
@@ -520,6 +526,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       for (const [index, position] of world.enemySpawns.entries()) {
         const tpl = currentTemplate()
         const operator = createOperator(tpl.body, tpl.clips, activeWeaponTemplate, 2)
+        operator.setHostileStyle()
         operator.root.position.copy(position); operator.root.traverse(o => { o.userData.enemyIndex = index }); scene.add(operator.root)
         enemies.push({ name: `BOT 0${index + 1}`, root: operator.root, operator, home: position.clone(), health: 100, cooldown: 2.5, spotted: 0, fireFlash: 0, path: [], pathTimer: 0 })
       }
@@ -591,6 +598,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
         const pos = enemy.root.position.clone(), rotY = enemy.root.rotation.y, alive = enemy.health > 0
         scene.remove(enemy.root); enemy.operator.dispose()
         const nextOp = createOperator(tpl.body, tpl.clips, activeWeaponTemplate!, 2)
+        nextOp.setHostileStyle()
         nextOp.root.position.copy(pos); nextOp.root.rotation.y = rotY
         nextOp.root.traverse(o => { o.userData.enemyIndex = index })
         if (!alive) nextOp.react('death')

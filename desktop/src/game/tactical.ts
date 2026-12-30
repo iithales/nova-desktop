@@ -2,12 +2,49 @@ import * as T from 'three'
 import { solveArm } from './arm-ik'
 import { buildTacticalFPHands } from './fp-hands'
 import { reloadPose } from './handling'
-import { operatorSkin } from './skins'
+import { hostileSkin, operatorSkin } from './skins'
 import { createOperatorGrip } from './operator-grip'
 import * as SkeletonModule from 'three/examples/jsm/utils/SkeletonUtils.js'
 const { clone } = SkeletonModule as unknown as { clone(source: T.Object3D): T.Object3D }
 
 let sharedShadow: { geometry: T.PlaneGeometry; texture: T.DataTexture; material: T.MeshBasicMaterial; refs: number } | undefined
+let sharedMuzzleFlash: { frontGeo: T.PlaneGeometry; sideGeo: T.PlaneGeometry; texture: T.DataTexture; material: T.MeshBasicMaterial; refs: number } | undefined
+
+function acquireThirdPersonFlash() {
+  if (!sharedMuzzleFlash) {
+    const size = 32
+    const data = new Uint8Array(size * size * 4)
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const dx = (x - 15.5) / 15.5, dy = (y - 15.5) / 15.5, r = Math.hypot(dx, dy), a = Math.atan2(dy, dx)
+      const edge = .44 + .28 * Math.pow(Math.cos(a * 4), 8), alpha = Math.max(0, 1 - r / edge)
+      const i = (y * size + x) * 4
+      data[i] = 255; data[i + 1] = 192 + 63 * alpha; data[i + 2] = 75 + 175 * alpha; data[i + 3] = Math.round(alpha * 255)
+    }
+    const texture = new T.DataTexture(data, size, size, T.RGBAFormat); texture.needsUpdate = true
+    const frontGeo = new T.PlaneGeometry(.28, .28)
+    const sideGeo = new T.PlaneGeometry(.34, .14); sideGeo.rotateY(Math.PI / 2)
+    const material = new T.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide, toneMapped: false })
+    sharedMuzzleFlash = { frontGeo, sideGeo, texture, material, refs: 0 }
+  }
+  sharedMuzzleFlash.refs++
+  const group = new T.Group()
+  const front = new T.Mesh(sharedMuzzleFlash.frontGeo, sharedMuzzleFlash.material)
+  const side = new T.Mesh(sharedMuzzleFlash.sideGeo, sharedMuzzleFlash.material); side.position.z = -.08
+  group.add(front, side); group.visible = false
+  return { group, front }
+}
+
+function releaseThirdPersonFlash() {
+  if (!sharedMuzzleFlash) return
+  sharedMuzzleFlash.refs--
+  if (sharedMuzzleFlash.refs <= 0) {
+    sharedMuzzleFlash.frontGeo.dispose()
+    sharedMuzzleFlash.sideGeo.dispose()
+    sharedMuzzleFlash.texture.dispose()
+    sharedMuzzleFlash.material.dispose()
+    sharedMuzzleFlash = undefined
+  }
+}
 
 function acquireContactShadow() {
   if (!sharedShadow) {
@@ -168,23 +205,43 @@ export function createTacticalOperator(template: T.Group, clips: T.AnimationClip
   headHit.position.copy(head.getWorldPosition(new T.Vector3())).add(new T.Vector3(0, .09, 0)); headHit.updateMatrixWorld(true); head.attach(headHit)
   const contactShadow = acquireContactShadow()
   root.add(contactShadow)
-  let moving = false
-  function setSkin(index: number) {
-    const palette = operatorSkin(index)
+  const muzzleSocket = grip.mount.getObjectByName('MuzzleSocket')
+  const muzzleFlash = acquireThirdPersonFlash()
+  if (muzzleSocket) muzzleSocket.add(muzzleFlash.group)
+  else grip.mount.add(muzzleFlash.group)
+  let moving = false, muzzleFlashTimer = 0
+  function applyTint(uniformTint: readonly [number, number, number], gearTint: readonly [number, number, number]) {
     for (const [source, material] of materials) {
       material.color.copy((source as T.MeshStandardMaterial).color)
-      const tint = ['Mil_Suit_R5', 'GreenCap', 'VanguardBodyMat'].includes(source.name) ? palette.uniformTint
-        : ['Mil_Suit_R5_Puches', 'Mil_Suit_R5__Plate'].includes(source.name) ? palette.gearTint : undefined
+      const tint = ['Mil_Suit_R5', 'GreenCap', 'VanguardBodyMat'].includes(source.name) ? uniformTint
+        : ['Mil_Suit_R5_Puches', 'Mil_Suit_R5__Plate'].includes(source.name) ? gearTint : undefined
       if (tint) material.color.multiply(new T.Color().setRGB(tint[0], tint[1], tint[2]))
     }
   }
+  function setSkin(index: number) {
+    const palette = operatorSkin(index)
+    applyTint(palette.uniformTint, palette.gearTint)
+  }
+  function setHostileStyle() {
+    applyTint(hostileSkin.uniformTint, hostileSkin.gearTint)
+  }
   setSkin(skin)
   return {
-    root, head, hitTargets: [bodyHit, headHit], setSkin,
+    root, head, hitTargets: [bodyHit, headHit], setSkin, setHostileStyle,
+    muzzleWorldPosition(out: T.Vector3) {
+      if (muzzleSocket) return muzzleSocket.getWorldPosition(out)
+      return root.getWorldPosition(out).add(new T.Vector3(0, 1.45, 0))
+    },
     react(name: 'shoot' | 'hit' | 'reload' | 'death') {
       if (dead) return
       dead = name === 'death'
-      if (dead) { grip.release(); contactShadow.visible = false }
+      if (dead) { grip.release(); contactShadow.visible = false; muzzleFlash.group.visible = false; muzzleFlashTimer = 0 }
+      if (name === 'shoot') {
+        muzzleFlashTimer = .055
+        muzzleFlash.group.visible = true
+        muzzleFlash.front.rotation.z = Math.random() * Math.PI
+        muzzleFlash.group.scale.setScalar(.85 + Math.random() * .45)
+      }
       reaction?.fadeOut(.08)
       reaction = reactions.get(name)!
       reaction.reset().setEffectiveWeight(1).fadeIn(.08).play()
@@ -194,9 +251,14 @@ export function createTacticalOperator(template: T.Group, clips: T.AnimationClip
     reset() {
       grip.restorePose()
       mixer.stopAllAction(); reaction = undefined; reactionTime = 0; dead = false; moving = false; contactShadow.visible = true
+      muzzleFlashTimer = 0; muzzleFlash.group.visible = false
       actions[0]!.reset().setEffectiveWeight(1).play(); mixer.update(0); fitSupport()
     },
     update(dt: number, walking: boolean) {
+      if (muzzleFlashTimer > 0) {
+        muzzleFlashTimer -= dt
+        if (muzzleFlashTimer <= 0) muzzleFlash.group.visible = false
+      }
       if (reaction && !dead) {
         reactionTime -= dt
         if (reactionTime <= .15) {
@@ -208,7 +270,7 @@ export function createTacticalOperator(template: T.Group, clips: T.AnimationClip
       if (!dead) grip.restorePose()
       mixer.update(dt); fitSupport()
     },
-    dispose() { mixer.stopAllAction(); mixer.uncacheRoot(root); root.traverse(o => { if (o instanceof T.SkinnedMesh) o.skeleton.dispose() }); materials.forEach(m => m.dispose()); hitMaterial.dispose(); bodyGeometry.dispose(); headGeometry.dispose(); releaseContactShadow() },
+    dispose() { mixer.stopAllAction(); mixer.uncacheRoot(root); root.traverse(o => { if (o instanceof T.SkinnedMesh) o.skeleton.dispose() }); materials.forEach(m => m.dispose()); hitMaterial.dispose(); bodyGeometry.dispose(); headGeometry.dispose(); releaseContactShadow(); releaseThirdPersonFlash() },
   }
 }
 
