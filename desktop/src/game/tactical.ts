@@ -70,7 +70,23 @@ export function prepareTacticalAsset(root: T.Object3D) {
       object.geometry.setAttribute(name, new T.BufferAttribute(data, attribute.itemSize))
     }
     if (object instanceof T.SkinnedMesh) object.frustumCulled = false
+    for (const mat of Array.isArray(object.material) ? object.material : [object.material]) {
+      if (mat instanceof T.MeshStandardMaterial && mat.name === 'M_M4A1') {
+        mat.roughness = .48
+        mat.metalness = .68
+        mat.envMapIntensity = .85
+      }
+    }
   })
+}
+
+const OPERATOR_PBR: Record<string, { metalness: number; roughness: number; envMapIntensity: number }> = {
+  Mil_Suit_R5: { metalness: .03, roughness: .93, envMapIntensity: .32 },
+  Mil_Suit_R5_Puches: { metalness: .05, roughness: .91, envMapIntensity: .34 },
+  Mil_Suit_R5__Plate: { metalness: .1, roughness: .84, envMapIntensity: .42 },
+  Mil_Suit_R5_Head: { metalness: 0, roughness: .96, envMapIntensity: .22 },
+  GreenCap: { metalness: 0, roughness: .94, envMapIntensity: .28 },
+  Mil_Suit_Pads__R5: { metalness: .08, roughness: .62, envMapIntensity: .5 },
 }
 
 export function createTacticalOperator(template: T.Group, clips: T.AnimationClip[], weaponTemplate: T.Group, skin = 0) {
@@ -79,10 +95,21 @@ export function createTacticalOperator(template: T.Group, clips: T.AnimationClip
   const materials = new Map<T.Material, T.MeshStandardMaterial>()
   root.traverse(object => {
     if (!(object instanceof T.Mesh)) return
-    // This asset's separate headset floats above its cap; keep the fitted cap/mask.
-    if (!Array.isArray(object.material) && object.material.name === 'HeadphonesT') object.visible = false
+    // Hide the floating headset and broken-skinned elbow pads that tear through bent sleeves.
+    if ((!Array.isArray(object.material) && object.material.name === 'HeadphonesT') || object.name.includes('Pads_Hands')) {
+      object.visible = false
+    }
     const copied = (Array.isArray(object.material) ? object.material : [object.material]).map(material => {
-      if (!materials.has(material)) materials.set(material, material.clone() as T.MeshStandardMaterial)
+      if (!materials.has(material)) {
+        const cloned = material.clone() as T.MeshStandardMaterial
+        const pbr = OPERATOR_PBR[material.name]
+        if (pbr) {
+          cloned.metalness = pbr.metalness
+          cloned.roughness = pbr.roughness
+          cloned.envMapIntensity = pbr.envMapIntensity
+        }
+        materials.set(material, cloned)
+      }
       return materials.get(material)!
     })
     object.material = Array.isArray(object.material) ? copied : copied[0]!
@@ -183,16 +210,21 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
     if (!(object instanceof T.Mesh)) return
     const copied = (Array.isArray(object.material) ? object.material : [object.material]).map(material => {
       if (material.name !== 'arms') return material
-      if (!armMaterials.has(material)) armMaterials.set(material, material.clone() as T.MeshStandardMaterial)
+      if (!armMaterials.has(material)) {
+        const cloned = material.clone() as T.MeshStandardMaterial
+        cloned.metalness = .03
+        cloned.roughness = .88
+        cloned.envMapIntensity = .35
+        armMaterials.set(material, cloned)
+      }
       return armMaterials.get(material)!
     })
     object.material = Array.isArray(object.material) ? copied : copied[0]!
   })
   function setSkin(index: number) {
     const palette = operatorSkin(index)
-    // Compensate for the dark authored albedo while retaining its camouflage,
-    // stitching, normal and roughness maps. Only the sleeve/glove material changes.
-    for (const material of armMaterials.values()) material.color.setHex(palette.clothes).convertSRGBToLinear().multiplyScalar(6)
+    // Lift the dark authored sleeve/glove texture without blowing out highlights.
+    for (const material of armMaterials.values()) material.color.setHex(palette.clothes).convertSRGBToLinear().multiplyScalar(2.35)
   }
   setSkin(skin)
   const muzzle = rig.getObjectByName('MuzzleSocket')!, magazine = rig.getObjectByName('Magazine')!
