@@ -206,7 +206,9 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
   // the arm chain too. Moving only the controller would detach the wrist.
   const wrist = new T.Object3D(); wrist.name = 'FPLeftWristEnd'; wrist.position.copy(hand.getWorldPosition(new T.Vector3())); wrist.updateMatrixWorld(true); forearm.attach(wrist)
   const wristTarget = new T.Vector3(), restingWrist = new T.Vector3(), pole = new T.Vector3(), position = new T.Vector3(), target = new T.Vector3()
-  const flashGeometry = new T.PlaneGeometry(.1, .1)
+  const flashGeometry = new T.PlaneGeometry(.12, .12)
+  const flashSideGeometry = new T.PlaneGeometry(.16, .06)
+  flashSideGeometry.rotateY(Math.PI / 2)
   const pixels = new Uint8Array(32 * 32 * 4)
   for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
     const dx = (x - 15.5) / 15.5, dy = (y - 15.5) / 15.5, radius = Math.hypot(dx, dy), angle = Math.atan2(dy, dx)
@@ -215,16 +217,20 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
   }
   const flashTexture = new T.DataTexture(pixels, 32, 32); flashTexture.needsUpdate = true
   const flashMaterial = new T.MeshBasicMaterial({ map: flashTexture, transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide, toneMapped: false })
-  const flash = new T.Mesh(flashGeometry, flashMaterial); root.add(flash); flash.visible = false
-  const flashLight = new T.PointLight(0xffb961, 0, 1.4); root.add(flashLight)
+  const flash = new T.Group()
+  const flashFront = new T.Mesh(flashGeometry, flashMaterial)
+  const flashSide = new T.Mesh(flashSideGeometry, flashMaterial); flashSide.position.z = -.04
+  flash.add(flashFront, flashSide); root.add(flash); flash.visible = false
+  const flashLight = new T.PointLight(0xffb961, 0, 2.4); root.add(flashLight)
   const port = rig.getObjectByName('EjectionPort')!
-  const casingGeometry = new T.CylinderGeometry(.0035, .0035, .019, 6), casingMaterial = new T.MeshStandardMaterial({ color: 0xb3974e, metalness: .7, roughness: .35 })
+  const casingGeometry = new T.CylinderGeometry(.0035, .0035, .019, 6), casingMaterial = new T.MeshStandardMaterial({ color: 0xb3974e, metalness: .75, roughness: .3 })
   const casings = Array.from({ length: 8 }, () => { const mesh = new T.Mesh(casingGeometry, casingMaterial); mesh.visible = false; root.add(mesh); return { mesh, velocity: new T.Vector3(), life: 0 } })
   let casingIndex = 0
-  let swayX = 0, swayY = 0, movement = 0
-  root.position.set(.13, -.14, -.14)
+  let swayX = 0, swayY = 0, movement = 0, landDip = 0
+  root.position.set(.125, -.138, -.15)
   return {
     root, setSkin,
+    land(strength = 1) { landDip = Math.min(.022, landDip + .016 * strength) },
     eject() {
       const casing = casings[casingIndex++ % casings.length]!
       root.updateWorldMatrix(true, true); port.getWorldPosition(position)
@@ -232,7 +238,7 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
       casing.velocity.set(.8 + Math.random() * .3, .5 + Math.random() * .2, .25)
     },
     look(x: number, y: number) { swayX = T.MathUtils.clamp(swayX + x * .00009, -.018, .018); swayY = T.MathUtils.clamp(swayY + y * .00007, -.014, .014) },
-    reset() { swayX = swayY = movement = 0; casings.forEach(c => { c.life = 0; c.mesh.visible = false }); root.position.set(.13, -.14, -.14); root.rotation.set(0, 0, 0) },
+    reset() { swayX = swayY = movement = landDip = 0; casings.forEach(c => { c.life = 0; c.mesh.visible = false }); root.position.set(.125, -.138, -.15); root.rotation.set(0, 0, 0) },
     update(dt: number, moving: boolean, kick: number, reloadRemaining: number, fire: boolean, time: number) {
       const pose = reloadPose(reloadRemaining)
       for (const casing of casings) if (casing.life > 0) {
@@ -240,11 +246,11 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
         casing.mesh.position.addScaledVector(casing.velocity, dt); casing.mesh.rotation.x += dt * 19; casing.mesh.rotation.z += dt * 13
       }
       movement += ((moving ? 1 : 0) - movement) * (1 - Math.exp(-10 * dt))
-      swayX *= Math.exp(-12 * dt); swayY *= Math.exp(-12 * dt)
-      const bobX = Math.sin(time * 9) * .003 * movement, bobY = Math.cos(time * 18) * .002 * movement
-      target.set(.13 + swayX + bobX - pose.lower * .025, -.14 + swayY + bobY + pose.lower * .03, -.14 + kick * .8 - pose.lower * .07)
-      root.position.lerp(target, 1 - Math.exp(-24 * dt))
-      root.rotation.set(kick * .7 + pose.lower * .1, -swayX * .8 + pose.lower * .4, -.03 + pose.lower * .35)
+      swayX *= Math.exp(-12 * dt); swayY *= Math.exp(-12 * dt); landDip *= Math.exp(-11 * dt)
+      const bobX = Math.sin(time * 9) * .0032 * movement, bobY = Math.cos(time * 18) * .0022 * movement
+      target.set(.125 + swayX + bobX - pose.lower * .025, -.138 + swayY + bobY - landDip + pose.lower * .03, -.15 + kick * .95 - pose.lower * .07)
+      root.position.lerp(target, 1 - Math.exp(-26 * dt))
+      root.rotation.set(kick * .85 - landDip * 1.4 + pose.lower * .1, -swayX * .85 + pose.lower * .4, -.025 - kick * .28 + pose.lower * .35)
       magazine.position.copy(magazinePosition); magazine.position.y -= .34 * pose.magazine
       handle.position.copy(handlePosition); handle.position.z += .075 * pose.bolt
       upper.quaternion.copy(upperRotation); forearm.quaternion.copy(forearmRotation)
@@ -264,12 +270,12 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
       pole.set(-.42, -.25, .3); rig.localToWorld(pole)
       solveArm(upper, forearm, wrist, wristTarget, pole)
       root.updateMatrixWorld(true)
-      flash.visible = fire; flashLight.intensity = fire ? 1.4 : 0
+      flash.visible = fire; flashLight.intensity = fire ? 3.2 : 0
       if (fire) {
         muzzle.getWorldPosition(position); flash.position.copy(root.worldToLocal(position)); flashLight.position.copy(flash.position)
-        flash.rotation.z = Math.random() * Math.PI; flash.scale.setScalar(.8 + Math.random() * .5)
+        flashFront.rotation.z = Math.random() * Math.PI; flash.scale.setScalar(.8 + Math.random() * .5)
       }
     },
-    dispose() { rig.traverse(o => { if (o instanceof T.SkinnedMesh) o.skeleton.dispose() }); armMaterials.forEach(material => material.dispose()); casingGeometry.dispose(); casingMaterial.dispose(); flashTexture.dispose(); flashGeometry.dispose(); flashMaterial.dispose() },
+    dispose() { rig.traverse(o => { if (o instanceof T.SkinnedMesh) o.skeleton.dispose() }); armMaterials.forEach(material => material.dispose()); casingGeometry.dispose(); casingMaterial.dispose(); flashTexture.dispose(); flashGeometry.dispose(); flashSideGeometry.dispose(); flashMaterial.dispose() },
   }
 }

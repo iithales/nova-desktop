@@ -88,9 +88,13 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const peers = new Map<string, { operator: Operator; target: PlayerState }>()
   const draco = new DRACOLoader().setDecoderPath("/vendor/wasm/")
   const gltf = new GLTFLoader().setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder)
-  const weaponScene = new T.Scene(), weaponCamera = new T.PerspectiveCamera(65, 1, .025, 10)
-  weaponScene.add(weaponCamera, new T.HemisphereLight(0xe6efff, 0x56534b, 1.5))
-  const weaponLight = new T.DirectionalLight(0xffecd4, 1.8); weaponLight.position.set(-2, 3, 4); weaponScene.add(weaponLight)
+  const weaponScene = new T.Scene(), weaponCamera = new T.PerspectiveCamera(62, 1, .02, 10)
+  const weaponHemi = new T.HemisphereLight(0x9ec6ef, 0x6e5c46, .75)
+  const weaponLight = new T.DirectionalLight(0xfff1d6, 2.2); weaponLight.position.set(2, 3, 2)
+  const weaponRim = new T.DirectionalLight(0x9ec6ef, .45); weaponRim.position.set(-2, 1, -2)
+  weaponScene.add(weaponCamera, weaponHemi, weaponLight, weaponRim)
+  const invCamQuat = new T.Quaternion(), localSunDir = new T.Vector3()
+  let wasGrounded = true
   const previewScene = new T.Scene(); previewScene.background = new T.Color(0x151a20)
   previewScene.add(new T.HemisphereLight(0xcceaff, 0x56615b, 2))
   const rim = new T.DirectionalLight(0xffddb0, 2); rim.position.set(-2, 4, 3); previewScene.add(rim)
@@ -178,6 +182,8 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       if (player) {
         previousFeet.copy(player.position)
         camera.position.copy(player.update(dt, direction))
+        if (player.grounded && !wasGrounded) viewmodel?.land(1)
+        wasGrounded = player.grounded
         const measuredSpeed = Math.hypot(player.position.x - previousFeet.x, player.position.z - previousFeet.z) / Math.max(dt, .001)
         movementSpeed += (measuredSpeed - movementSpeed) * (1 - Math.exp(-18 * dt))
         if (world && player.position.y < world.spawn.y - 30) { player.reset(); state.health = Math.max(0, state.health - 20); if (!state.health) finish('行动失败') }
@@ -236,7 +242,13 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     }
     // Static map nodes have matrixAutoUpdate disabled; camera and animated actors still need world matrices each frame.
     if (state.active || backgroundDirty) { sky.update(camera.position); updateSunShadowFocus(camera.position); scene.updateMatrixWorld(); renderer.render(scene, camera); backgroundDirty = false; state.triangles = renderer.info.render.triangles }
-    if (viewmodel && state.active) { renderer.autoClear = false; renderer.clearDepth(); renderer.render(weaponScene, weaponCamera); renderer.autoClear = true }
+    if (viewmodel && state.active) {
+      invCamQuat.copy(camera.quaternion).invert()
+      localSunDir.copy(sunOffset).normalize().applyQuaternion(invCamQuat)
+      weaponLight.position.copy(localSunDir).multiplyScalar(4)
+      weaponRim.position.copy(localSunDir).multiplyScalar(-3).add(new T.Vector3(0, 1.5, 0))
+      renderer.autoClear = false; renderer.clearDepth(); renderer.render(weaponScene, weaponCamera); renderer.autoClear = true
+    }
     previewElapsed = state.active ? 0 : Math.min(previewElapsed + dt, .1)
     if (previewRenderer && !state.active && previewElapsed >= 1 / 30) {
       previewOperator?.update(previewElapsed, false); previewElapsed = 0
@@ -290,6 +302,8 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     sunOffset.set(...loaded.definition.sunOffset)
     sun.color.setHex(loaded.definition.sunColor); sun.intensity = loaded.definition.sunIntensity
     hemiLight.color.setHex(loaded.definition.hemiSky); hemiLight.groundColor.setHex(loaded.definition.hemiGround); hemiLight.intensity = loaded.definition.hemiIntensity
+    weaponLight.color.setHex(loaded.definition.sunColor); weaponLight.intensity = loaded.definition.sunIntensity * .95
+    weaponHemi.color.setHex(loaded.definition.hemiSky); weaponHemi.groundColor.setHex(loaded.definition.hemiGround); weaponHemi.intensity = Math.max(.65, loaded.definition.hemiIntensity * 1.25)
     sky.setSunDirection(sunOffset); sky.applyPreset(loaded.definition.sky, scene)
     world = prepareWorld(loaded.scene, loaded.prepareOptions)
     upgradeMapMaterials(world.root, anisotropy)
