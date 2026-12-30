@@ -54,13 +54,34 @@
       </div>
     </aside>
 
-    <!-- Dynamic Reticle -->
-    <div v-if="state.active" class="reticle" :class="{ reloading: state.reloading }" :style="{ '--gap': `max(4px, ${state.spread * 65.16}vh)` }" aria-hidden="true">
+    <!-- Customizable CS Crosshair -->
+    <div
+      v-if="state.active"
+      class="reticle"
+      :class="{ reloading: state.reloading, outlined: crosshair.outline }"
+      :style="{
+        '--gap': crosshair.dynamic ? `max(4px, ${Math.round(state.spread * 65.16 * 10) / 10}vh)` : '4px',
+        color: crosshair.color,
+      }"
+      aria-hidden="true"
+    >
       <i class="top" /><i class="right" /><i class="bottom" /><i class="left" />
+      <i v-if="crosshair.dot" class="center-dot" />
       <span v-if="state.hit > 0" class="hit-marker">×</span>
     </div>
 
-    <div v-if="state.hurt > 0" class="damage" />
+    <!-- Directional Damage Indicator Arc -->
+    <div
+      v-if="state.hurt > 0"
+      class="damage-arc-wrap"
+      :style="{ opacity: Math.min(1, state.hurt / .65), transform: `translate(-50%, -50%) rotate(${state.hurtAngle}deg)` }"
+      aria-hidden="true"
+    >
+      <svg viewBox="0 0 220 220" width="220" height="220">
+        <path d="M 66 28 A 94 94 0 0 1 154 28" fill="none" stroke="#ef3b34" stroke-width="8" stroke-linecap="butt" />
+      </svg>
+    </div>
+    <div v-if="state.hurt > .45" class="damage-flash" aria-hidden="true" />
 
     <!-- Bottom Tactical HUD Bar -->
     <footer class="hud-bottom">
@@ -165,6 +186,30 @@
             </div>
           </div>
 
+          <div class="crosshair-bar">
+            <span class="setting-label">准星</span>
+            <div class="swatch-group">
+              <button
+                v-for="preset in crosshairColors"
+                :key="preset.value"
+                class="swatch"
+                :class="{ active: crosshair.color === preset.value }"
+                :style="{ background: preset.value }"
+                :title="preset.label"
+                @click="crosshair.color = preset.value"
+              />
+            </div>
+            <button :class="{ 'toggle-on': crosshair.dynamic }" @click="crosshair.dynamic = !crosshair.dynamic">
+              {{ crosshair.dynamic ? '动态散布' : '静态准星' }}
+            </button>
+            <button :class="{ 'toggle-on': crosshair.dot }" @click="crosshair.dot = !crosshair.dot">
+              中心点：{{ crosshair.dot ? '开' : '关' }}
+            </button>
+            <button :class="{ 'toggle-on': crosshair.outline }" @click="crosshair.outline = !crosshair.outline">
+              描边：{{ crosshair.outline ? '开' : '关' }}
+            </button>
+          </div>
+
           <div class="briefing-foot">
             <span>渲染比例 {{ state.renderScale }}% · {{ Math.round(state.triangles / 1000) }}K 三角面</span>
             <details class="asset-credits">
@@ -180,7 +225,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { createCombat, type CombatState } from '../game/combat'
 import { DEFAULT_MAP_ID, MAPS, type MapId } from '../game/maps'
 import { operatorSkins } from '../game/skins'
@@ -191,6 +236,32 @@ const selectedMap = ref<MapId>(DEFAULT_MAP_ID)
 const viewport = ref<HTMLDivElement>()
 const muted = ref(false)
 const failure = ref('')
+const crosshairColors = [
+  { label: '经典绿', value: '#4dff66' },
+  { label: '冰青', value: '#3ce8ff' },
+  { label: '明黄', value: '#ffe047' },
+  { label: '纯白', value: '#ffffff' },
+] as const
+
+const CROSSHAIR_KEY = 'nova.crosshair.v1'
+function loadCrosshair() {
+  try {
+    const raw = localStorage.getItem(CROSSHAIR_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      return {
+        color: typeof parsed.color === 'string' ? parsed.color : '#4dff66',
+        dynamic: typeof parsed.dynamic === 'boolean' ? parsed.dynamic : true,
+        dot: typeof parsed.dot === 'boolean' ? parsed.dot : false,
+        outline: typeof parsed.outline === 'boolean' ? parsed.outline : true,
+      }
+    }
+  } catch { /* ignore storage errors */ }
+  return { color: '#4dff66', dynamic: true, dot: false, outline: true }
+}
+const crosshair = reactive(loadCrosshair())
+watch(crosshair, value => { try { localStorage.setItem(CROSSHAIR_KEY, JSON.stringify(value)) } catch { /* ignore */ } })
+
 const state = reactive<CombatState>({
   triangles: 0,
   renderScale: 100,
@@ -212,6 +283,7 @@ const state = reactive<CombatState>({
   reloadProgress: 0,
   hit: 0,
   hurt: 0,
+  hurtAngle: 0,
   fps: 0,
   message: '',
   killfeed: [],
@@ -309,19 +381,30 @@ onUnmounted(() => game?.dispose())
 }
 .hs-icon { color: #ff5b54; flex-shrink: 0; }
 
-/* Dynamic Crosshair */
-.reticle { position: absolute; top: 50%; left: 50%; width: 0; height: 0; pointer-events: none; color: #64ff64; }
-.reticle i { position: absolute; display: block; background: currentColor; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.82); }
+/* Customizable Crosshair */
+.reticle { position: absolute; top: 50%; left: 50%; width: 0; height: 0; pointer-events: none; color: #4dff66; }
+.reticle i { position: absolute; display: block; background: currentColor; }
+.reticle.outlined i { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.88); }
 .reticle .top, .reticle .bottom { width: 2px; height: 7px; left: -1px; }
 .reticle .left, .reticle .right { width: 7px; height: 2px; top: -1px; }
 .reticle .top { bottom: var(--gap); }
 .reticle .bottom { top: var(--gap); }
 .reticle .left { right: var(--gap); }
 .reticle .right { left: var(--gap); }
+.reticle .center-dot { width: 2px; height: 2px; left: -1px; top: -1px; }
 .reticle.reloading i { opacity: .28; }
 .hit-marker { position: absolute; transform: translate(-50%, -50%); color: #ffcf56; font: 700 26px monospace; text-shadow: 0 0 3px #000; }
 
-.damage { position: absolute; inset: 0; box-shadow: inset 0 0 110px rgba(210, 32, 32, 0.65); pointer-events: none; }
+/* Directional Damage Arc */
+.damage-arc-wrap {
+  position: absolute; top: 50%; left: 50%;
+  width: 220px; height: 220px; pointer-events: none;
+  filter: drop-shadow(0 0 8px rgba(239, 59, 52, 0.7));
+}
+.damage-flash {
+  position: absolute; inset: 0; pointer-events: none;
+  box-shadow: inset 0 0 70px rgba(210, 32, 32, 0.35);
+}
 
 /* Bottom HUD Bar */
 .hud-bottom {
@@ -438,6 +521,20 @@ kbd {
 }
 .setting-field { display: flex; align-items: center; gap: 8px; color: #a7b4c0; }
 .setting-actions { display: flex; gap: 8px; }
+.crosshair-bar {
+  margin: 0 24px; padding: 10px 0 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 11px;
+}
+.setting-label { color: #a7b4c0; font-size: 12px; margin-right: 2px; }
+.swatch-group { display: flex; gap: 6px; margin-right: 4px; }
+.swatch {
+  width: 18px; height: 18px; padding: 0; border-radius: 2px;
+  border: 2px solid rgba(0, 0, 0, 0.55);
+}
+.swatch.active { border-color: #ffffff; box-shadow: 0 0 0 1px #d9a441; }
+.crosshair-bar button.toggle-on { border-color: #d9a441; color: #f4cc77; background: #222019; }
 
 .briefing-foot {
   margin-top: auto; padding: 12px 24px 16px;

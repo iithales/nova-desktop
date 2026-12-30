@@ -34,7 +34,7 @@ export interface KillFeedItem {
 export interface CombatState {
   triangles: number; renderScale: number; connection: string; mapTag: string; loading: boolean; loadError: string; health: number; ammo: number; reserve: number; kills: number; total: number
   seconds: number; active: boolean; started: boolean; result: string
-  reloading: boolean; spread: number; reloadProgress: number; hit: number; hurt: number; fps: number; message: string
+  reloading: boolean; spread: number; reloadProgress: number; hit: number; hurt: number; hurtAngle: number; fps: number; message: string
   killfeed: KillFeedItem[]
 }
 type Enemy = { name: string; root: T.Group; health: number; cooldown: number; spotted: number; fireFlash: number; operator: Operator; home: T.Vector3; path: T.Vector3[]; pathTimer: number }
@@ -128,12 +128,14 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const ray = new T.Raycaster(), keys = new Set<string>(), direction = new T.Vector3()
   let firing = false, yaw = 0, pitch = 0, shotTimer = 0, reloadTimer = 0, flashTimer = 0, stepTimer = 0
   let movementSpeed = 0, reloadCue = 0
+  let hurtSource: { x: number; z: number } | null = null
   const previousFeet = new T.Vector3(), listenerForward = new T.Vector3()
   let frame = 0, last = performance.now(), fpsTime = 0, frames = 0, elapsed = 0, disposed = false
   function reset() {
     impacts.reset(); particles.reset(); tracers.reset(); playerShotCount = 0
     state.killfeed.splice(0, state.killfeed.length)
-    Object.assign(state, { health: 100, ammo: M4.magazine, reserve: 120, kills: 0, total: 5, seconds: 120, result: '', reloading: false, spread: .0015, reloadProgress: 0, hit: 0, hurt: 0, message: '清除地图内的 5 名敌人' })
+    Object.assign(state, { health: 100, ammo: M4.magazine, reserve: 120, kills: 0, total: 5, seconds: 120, result: '', reloading: false, spread: .0015, reloadProgress: 0, hit: 0, hurt: 0, hurtAngle: 0, message: '清除地图内的 5 名敌人' })
+    hurtSource = null
     camera.position.copy(world?.spawn || new T.Vector3()).add(new T.Vector3(0, 1.65, 0)); player?.reset(); yaw = pitch = elapsed = reloadTimer = shotTimer = flashTimer = stepTimer = movementSpeed = 0; firing = false; keys.clear(); direction.set(0, 0, 0); handling.reset(); viewmodel?.reset(); camera.rotation.set(0, 0, 0)
     enemies.forEach((e, i) => { e.health = 100; e.spotted = 0; e.fireFlash = 0; e.operator.reset(); e.root.visible = true; e.root.position.copy(e.home); e.cooldown = 2.5 + i * .3; e.path = []; e.pathTimer = i * .23 })
   }
@@ -218,6 +220,12 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     if (state.active) {
       elapsed += dt; state.seconds = Math.max(0, Math.ceil(120 - elapsed)); if (!state.seconds) { finish('时间到 · 行动结束'); return }
       shotTimer = Math.max(-dt, shotTimer - dt); flashTimer -= dt; stepTimer -= dt; state.hit = Math.max(0, state.hit - dt); state.hurt = Math.max(0, state.hurt - dt)
+      if (state.hurt > 0 && hurtSource) {
+        const dx = hurtSource.x - camera.position.x, dz = hurtSource.z - camera.position.z
+        const forwardDot = dx * -Math.sin(yaw) + dz * -Math.cos(yaw)
+        const rightDot = dx * Math.cos(yaw) + dz * -Math.sin(yaw)
+        state.hurtAngle = Math.atan2(rightDot, forwardDot) * 180 / Math.PI
+      }
       handling.update(dt)
       camera.rotation.set(T.MathUtils.clamp(pitch + handling.pitch, -1.48, 1.48), yaw + handling.yaw, 0)
       const dx = Number(keys.has('KeyD')) - Number(keys.has('KeyA')), dz = Number(keys.has('KeyS')) - Number(keys.has('KeyW'))
@@ -280,7 +288,8 @@ export function createCombat(host: HTMLElement, state: CombatState) {
           const tracerEnd = camera.position.clone().add(new T.Vector3((Math.random() - .5) * (hitPlayer ? .25 : 1.1), -.15 + (Math.random() - .5) * .35, (Math.random() - .5) * (hitPlayer ? .25 : 1.1)))
           tracers.spawn(origin, tracerEnd, { enemy: true })
           if (hitPlayer) {
-            state.health = Math.max(0, state.health - 9); state.hurt = .25
+            state.health = Math.max(0, state.health - 9); state.hurt = .65
+            hurtSource = { x: enemy.root.position.x, z: enemy.root.position.z }
             if (!state.health) { pushKill(enemy.name, 'YOU', false); finish('行动失败') }
           }
         }
