@@ -184,4 +184,16 @@ checkGrip(swatOp)
 const swatStanding = posedBounds(swatOp.root)
 assert.ok(Math.abs(swatStanding.min.y) < .01 && Math.abs(swatStanding.max.y - 1.8) < .01, 'SWAT operator stands at ground level and 1.8m height')
 swatOp.dispose()
-console.log('PASS: tactical assets, SWAT & masked operators, three distinct skins, material isolation, idle/walk rigs, hit targets and fitted M4/arms.')
+for (const rifleName of ['ak47', 'scarl']) {
+  const rifleAsset = await load(rifleName)
+  const rifleVm = createTacticalViewmodel(rifleAsset.scene, 0)
+  for (let remaining = 2.45; remaining >= 0; remaining -= .2) {
+    rifleVm.update(1 / 60, false, 0, remaining, false, 2.45 - remaining)
+    const wrist = rifleVm.root.getObjectByName('FPLeftWristEnd').getWorldPosition(new T.Vector3())
+    const hand = rifleVm.root.getObjectByName('Hand_L').getWorldPosition(new T.Vector3())
+    assert.ok(wrist.distanceTo(hand) < .015, `${rifleName} reload wrist stays attached`)
+    assert.ok(rifleVm.root.getObjectByName('UpArm_L').getWorldPosition(new T.Vector3()).z > 0, `${rifleName} keeps shoulder behind camera`)
+  }
+  rifleVm.dispose()
+}
+console.log('PASS: tactical assets, SWAT & masked operators, M4A1/AK-47/SCAR-L viewmodels, three skins, material isolation, and fitted grips.')

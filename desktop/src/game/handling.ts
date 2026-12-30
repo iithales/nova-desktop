@@ -1,6 +1,33 @@
-// A CS-inspired unscoped M4. Values are tuned for this game's metre-based world,
-// not claimed to be a copy of CS2's weapon data.
+// CS-inspired unscoped primary rifles tuned for this game's metre-based world.
 export const M4 = Object.freeze({ magazine: 30, interval: .09, reload: 2.45, fov: 75, speed: 4.3, walkSpeed: 2.05 })
+
+export type WeaponId = 'm4a1' | 'ak47' | 'scarl'
+
+export interface WeaponProfile {
+  id: WeaponId
+  slot: number
+  name: string
+  caliber: string
+  asset: string
+  magazine: number
+  reserve: number
+  interval: number
+  reload: number
+  bodyDamage: number
+  headDamage: number
+  spreadScale: number
+  recoilScale: number
+}
+
+export const WEAPONS: readonly WeaponProfile[] = [
+  { id: 'm4a1', slot: 1, name: 'M4A1', caliber: '5.56 NATO', asset: '/vendor/tactical/m4a1.glb', magazine: 30, reserve: 120, interval: .09, reload: 2.45, bodyDamage: 34, headDamage: 100, spreadScale: 1.0, recoilScale: 1.0 },
+  { id: 'ak47', slot: 2, name: 'AK-47', caliber: '7.62×39', asset: '/vendor/tactical/ak47.glb', magazine: 30, reserve: 120, interval: .10, reload: 2.45, bodyDamage: 38, headDamage: 100, spreadScale: 1.08, recoilScale: 1.2 },
+  { id: 'scarl', slot: 3, name: 'SCAR-L', caliber: '5.56 NATO', asset: '/vendor/tactical/scarl.glb', magazine: 30, reserve: 120, interval: .096, reload: 2.45, bodyDamage: 35, headDamage: 100, spreadScale: .92, recoilScale: .92 },
+] as const
+
+export function getWeaponProfile(id: WeaponId): WeaponProfile {
+  return WEAPONS.find(w => w.id === id) ?? WEAPONS[0]!
+}
 export const reloadCues = [{ at: .42, sound: 'reload' }, { at: 1.48, sound: 'reloadEnd' }, { at: 2.02, sound: 'bolt' }] as const
 const smooth = (a: number, b: number, t: number) => { const x = Math.max(0, Math.min(1, (t - a) / (b - a))); return x * x * (3 - 2 * x) }
 export function reloadPose(remaining: number) {

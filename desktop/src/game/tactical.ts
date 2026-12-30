@@ -236,13 +236,24 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
     for (const material of armMaterials.values()) material.color.setHex(palette.clothes).convertSRGBToLinear().multiplyScalar(2.35)
   }
   setSkin(skin)
-  const muzzle = rig.getObjectByName('MuzzleSocket')!, magazine = rig.getObjectByName('Magazine')!
-  const magazineGrip = rig.getObjectByName('MagazineGripSocket')!, handle = rig.getObjectByName('ChargingHandle')!
+  const spareMag = rig.getObjectByName('SpareMagazine')
+  if (spareMag) spareMag.visible = false
+  const muzzle = rig.getObjectByName('MuzzleSocket') ?? rig.getObjectByName('MuzzleDeviceTip')!
+  const magazine = rig.getObjectByName('Magazine')!
+  const magazineGrip = rig.getObjectByName('MagazineGripSocket') ?? rig.getObjectByName('MagazineGrip') ?? magazine
+  const handle = rig.getObjectByName('ChargingHandle')!
   const magazinePosition = magazine.position.clone(), handlePosition = handle.position.clone()
   const control = rig.getObjectByName('IK_Hand_Cntrl_L')!, upper = rig.getObjectByName('UpArm_L')!, forearm = rig.getObjectByName('Forearm_L')!
   const hand = rig.getObjectByName('Hand_L')!, controlPosition = control.position.clone(), controlRotation = control.quaternion.clone()
   const upperRotation = upper.quaternion.clone(), forearmRotation = forearm.quaternion.clone()
   root.updateMatrixWorld(true)
+  // Align rigs whose authored shoulder origin sits forward of the M4A1 standard (e.g. AK-47)
+  // so shoulder cuffs stay behind the camera and all rifles share consistent CS framing.
+  const initialUpperZ = upper.getWorldPosition(new T.Vector3()).z
+  if (initialUpperZ < .18) {
+    rig.position.z += (.205 - initialUpperZ)
+    root.updateMatrixWorld(true)
+  }
   // Capture the artist's authored elbow plane so reload IK enters/exits with zero twist snap.
   const bindUpper = upper.getWorldPosition(new T.Vector3())
   const bindFore = forearm.getWorldPosition(new T.Vector3())
@@ -268,7 +279,7 @@ export function createTacticalViewmodel(template: T.Group, skin = 0) {
   const flashSide = new T.Mesh(flashSideGeometry, flashMaterial); flashSide.position.z = -.04
   flash.add(flashFront, flashSide); root.add(flash); flash.visible = false
   const flashLight = new T.PointLight(0xffb961, 0, 2.4); root.add(flashLight)
-  const port = rig.getObjectByName('EjectionPort')!
+  const port = rig.getObjectByName('EjectionPort') ?? muzzle
   const casingGeometry = new T.CylinderGeometry(.0035, .0035, .019, 6), casingMaterial = new T.MeshStandardMaterial({ color: 0xb3974e, metalness: .75, roughness: .3 })
   const casings = Array.from({ length: 8 }, () => { const mesh = new T.Mesh(casingGeometry, casingMaterial); mesh.visible = false; root.add(mesh); return { mesh, velocity: new T.Vector3(), life: 0 } })
   const smokePixels = new Uint8Array(32 * 32 * 4)

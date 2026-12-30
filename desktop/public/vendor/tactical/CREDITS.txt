@@ -13,6 +13,9 @@ M4A1: Firewarden3D
 https://sketchfab.com/3d-models/m4a1-40d8ef818c7549a896371cbb1f64fec6
 License: CC BY 4.0
 
+Additional first-person rifle rigs (ak47.glb, scarl.glb): redistributed from cktang88/3d-fps
+https://github.com/cktang88/3d-fps/tree/main/public/assets/models/fp
+
 FPS Arms: bumstrum / DJMaesen
 https://sketchfab.com/3d-models/fps-arms-9452ce4cddde4110a4fd73e555a8e412
 License: CC BY 4.0

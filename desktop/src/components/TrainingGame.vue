@@ -97,18 +97,23 @@
       </div>
 
       <div v-if="state.reloading || state.message" class="hud-callout">
-        <span>{{ state.reloading ? 'RELOADING M4A1...' : state.message }}</span>
+        <span>{{ state.reloading ? `RELOADING ${state.weaponName}...` : state.message }}</span>
         <div v-if="state.reloading" class="reload-track"><i :style="{ width: state.reloadProgress * 100 + '%' }" /></div>
       </div>
 
-      <div class="hud-plate weapon" :class="{ low: state.ammo <= 8 }">
-        <div class="weapon-meta">
-          <span class="weapon-name">M4A1</span>
-          <span class="weapon-cal">5.56 NATO</span>
+      <div class="weapon-stack">
+        <div class="weapon-slots">
+          <span v-for="w in weapons" :key="w.id" :class="{ active: state.weaponId === w.id }">{{ w.slot }} {{ w.name }}</span>
         </div>
-        <div class="ammo-row">
-          <strong>{{ state.ammo }}</strong>
-          <span class="reserve">/ {{ state.reserve }}</span>
+        <div class="hud-plate weapon" :class="{ low: state.ammo <= 8 }">
+          <div class="weapon-meta">
+            <span class="weapon-name">{{ state.weaponName }}</span>
+            <span class="weapon-cal">{{ state.weaponCaliber }}</span>
+          </div>
+          <div class="ammo-row">
+            <strong>{{ state.ammo }}</strong>
+            <span class="reserve">/ {{ state.reserve }}</span>
+          </div>
         </div>
       </div>
     </footer>
@@ -158,7 +163,16 @@
             <div><kbd>SHIFT</kbd><span>静步慢走</span></div>
             <div><kbd>SPACE</kbd><span>跳跃</span></div>
             <div><kbd>ESC</kbd><span>暂停菜单</span></div>
-            <div><kbd>RMB</kbd><span>肩射提示</span></div>
+            <div><kbd>1 2 3</kbd><span>切换主武器</span></div>
+          </div>
+
+          <div class="weapon-picker">
+            <span class="setting-label">主武器</span>
+            <div class="weapon-buttons">
+              <button v-for="w in weapons" :key="w.id" :class="{ selected: state.weaponId === w.id }" :disabled="state.loading" @click="game?.weapon(w.id)">
+                {{ w.slot }}. {{ w.name }} <small>{{ w.caliber }}</small>
+              </button>
+            </div>
           </div>
 
           <p v-if="failure || state.loadError" class="alert-box" role="alert">{{ failure || state.loadError }}</p>
@@ -234,12 +248,14 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { createCombat, type CombatState } from '../game/combat'
+import { WEAPONS } from '../game/handling'
 import { DEFAULT_MAP_ID, MAPS, type MapId } from '../game/maps'
 import { operatorSkins } from '../game/skins'
 
 const quality = ref('auto')
 const postFx = ref(true)
 const maps = MAPS
+const weapons = WEAPONS
 const selectedMap = ref<MapId>(DEFAULT_MAP_ID)
 const viewport = ref<HTMLDivElement>()
 const muted = ref(false)
@@ -275,6 +291,9 @@ const state = reactive<CombatState>({
   renderScale: 100,
   connection: '等待加载',
   mapTag: MAPS[0]!.tag,
+  weaponId: 'm4a1',
+  weaponName: 'M4A1',
+  weaponCaliber: '5.56 NATO',
   loading: true,
   loadError: '',
   health: 100,
@@ -450,6 +469,10 @@ onUnmounted(() => game?.dispose())
 .reload-track { height: 3px; margin-top: 6px; background: rgba(255, 255, 255, 0.16); }
 .reload-track i { display: block; height: 100%; background: #e0b04f; }
 
+.weapon-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.weapon-slots { display: flex; gap: 6px; font-size: 10px; font-weight: 700; letter-spacing: .1em; color: rgba(200, 212, 224, 0.52); }
+.weapon-slots span { padding: 2px 6px; background: rgba(11, 14, 18, 0.62); border: 1px solid rgba(255, 255, 255, 0.08); }
+.weapon-slots span.active { color: #f4cc77; border-color: rgba(217, 164, 65, 0.65); background: rgba(28, 24, 16, 0.82); }
 .weapon { display: flex; flex-direction: column; align-items: flex-end; min-width: 176px; border-right: 3px solid #d9a441; }
 .weapon.low strong { color: #ff8b6b; }
 .weapon-meta { display: flex; gap: 8px; font-size: 10px; font-weight: 700; letter-spacing: .14em; color: #95a2ae; margin-bottom: 4px; }
@@ -511,6 +534,16 @@ kbd {
   color: #edf1f5; background: #1a2028; border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 2px;
 }
+
+.weapon-picker {
+  margin: 0 24px 14px;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.weapon-buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; flex: 1; }
+.weapon-buttons button { font-size: 11px; padding: 7px 6px; background: #141920; text-align: center; }
+.weapon-buttons button small { display: block; font-size: 9px; color: #7f8d9a; margin-top: 2px; }
+.weapon-buttons button.selected { border-color: #d9a441; color: #f4cc77; background: #222019; }
+.weapon-buttons button.selected small { color: #d6b672; }
 
 .alert-box {
   margin: 0 24px 14px; padding: 10px 12px;

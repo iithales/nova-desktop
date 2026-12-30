@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { CombatAudio } from './audio'
-import { M4, createRifleHandling, rifleSpread, reloadCues } from './handling'
+import { M4, WEAPONS, getWeaponProfile, createRifleHandling, rifleSpread, reloadCues, type WeaponId } from './handling'
 import { createImpacts } from './impacts'
 import { createImpactParticles } from './particles'
 import { createTracers } from './tracers'
@@ -33,7 +33,7 @@ export interface KillFeedItem {
 }
 
 export interface CombatState {
-  triangles: number; renderScale: number; connection: string; mapTag: string; loading: boolean; loadError: string; health: number; ammo: number; reserve: number; kills: number; total: number
+  triangles: number; renderScale: number; connection: string; mapTag: string; weaponId: WeaponId; weaponName: string; weaponCaliber: string; loading: boolean; loadError: string; health: number; ammo: number; reserve: number; kills: number; total: number
   seconds: number; active: boolean; started: boolean; result: string
   reloading: boolean; spread: number; reloadProgress: number; hit: number; hurt: number; hurtAngle: number; fps: number; message: string
   killfeed: KillFeedItem[]
@@ -96,8 +96,8 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const particles = createImpactParticles(scene)
   const tracers = createTracers(scene)
   let playerShotCount = 0, killFeedSeq = 0
-  function pushKill(killer: string, victim: string, headshot: boolean) {
-    state.killfeed.push({ id: ++killFeedSeq, killer, victim, weapon: 'M4A1', headshot, ttl: 5.5, self: killer === 'YOU' || victim === 'YOU' })
+  function pushKill(killer: string, victim: string, headshot: boolean, weaponLabel = activeWeapon().name) {
+    state.killfeed.push({ id: ++killFeedSeq, killer, victim, weapon: weaponLabel, headshot, ttl: 5.5, self: killer === 'YOU' || victim === 'YOU' })
     if (state.killfeed.length > 5) state.killfeed.shift()
   }
   let player: ReturnType<typeof createPlayerController> | undefined, viewmodel: ReturnType<typeof createTacticalViewmodel> | undefined
@@ -110,6 +110,14 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   let operatorVariant: 'swat' | 'masked' = 'swat'
   let operatorTemplates: Record<'swat' | 'masked', { body: T.Group; clips: T.AnimationClip[] }> | undefined
   let activeWeaponTemplate: T.Group | undefined
+  let weaponTemplates: Record<WeaponId, T.Group> | undefined
+  let activeWeaponId: WeaponId = 'm4a1'
+  const weaponAmmo: Record<WeaponId, { ammo: number; reserve: number }> = {
+    m4a1: { ammo: 30, reserve: 120 },
+    ak47: { ammo: 30, reserve: 120 },
+    scarl: { ammo: 30, reserve: 120 },
+  }
+  const activeWeapon = () => getWeaponProfile(activeWeaponId)
   const loadedAssets: T.Object3D[] = []
   let network: ReturnType<typeof connectPlayers> | undefined
   const peers = new Map<string, { operator: Operator; target: PlayerState }>()
@@ -140,7 +148,9 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   function reset() {
     impacts.reset(); particles.reset(); tracers.reset(); playerShotCount = 0
     state.killfeed.splice(0, state.killfeed.length)
-    Object.assign(state, { health: 100, ammo: M4.magazine, reserve: 120, kills: 0, total: 5, seconds: 120, result: '', reloading: false, spread: .0015, reloadProgress: 0, hit: 0, hurt: 0, hurtAngle: 0, message: '清除地图内的 5 名敌人' })
+    for (const w of WEAPONS) { weaponAmmo[w.id].ammo = w.magazine; weaponAmmo[w.id].reserve = w.reserve }
+    const current = activeWeapon()
+    Object.assign(state, { weaponId: current.id, weaponName: current.name, weaponCaliber: current.caliber, health: 100, ammo: current.magazine, reserve: current.reserve, kills: 0, total: 5, seconds: 120, result: '', reloading: false, spread: .0015, reloadProgress: 0, hit: 0, hurt: 0, hurtAngle: 0, message: '清除地图内的 5 名敌人' })
     hurtSource = null
     camera.position.copy(world?.spawn || new T.Vector3()).add(new T.Vector3(0, 1.65, 0)); player?.reset(); yaw = pitch = elapsed = reloadTimer = shotTimer = flashTimer = stepTimer = movementSpeed = 0; firing = false; keys.clear(); direction.set(0, 0, 0); handling.reset(); viewmodel?.reset(); camera.rotation.set(0, 0, 0)
     enemies.forEach((e, i) => { e.health = 100; e.spotted = 0; e.fireFlash = 0; e.operator.reset(); e.root.visible = true; e.root.position.copy(e.home); e.cooldown = 2.5 + i * .3; e.path = []; e.pathTimer = i * .23 })
@@ -155,16 +165,37 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     try { await renderer.domElement.requestPointerLock() } catch { state.message = '鼠标锁定失败，请再次点击开始' }
     await sound
   }
+  function switchWeapon(id: WeaponId) {
+    if (disposed || id === activeWeaponId || !weaponTemplates) return
+    weaponAmmo[activeWeaponId].ammo = state.ammo
+    weaponAmmo[activeWeaponId].reserve = state.reserve
+    activeWeaponId = id
+    const profile = activeWeapon()
+    state.weaponId = profile.id
+    state.weaponName = profile.name
+    state.weaponCaliber = profile.caliber
+    state.ammo = weaponAmmo[id].ammo
+    state.reserve = weaponAmmo[id].reserve
+    state.reloading = false; reloadTimer = 0; reloadCue = 0; state.reloadProgress = 0; flashTimer = 0
+    handling.reset()
+    if (viewmodel) { weaponCamera.remove(viewmodel.root); viewmodel.dispose() }
+    viewmodel = createTacticalViewmodel(weaponTemplates[id], skinIndex)
+    weaponCamera.add(viewmodel.root)
+    state.message = `切换主武器 · ${profile.name} (${profile.caliber})`
+    backgroundDirty = true
+  }
   function reload() {
-    if (!state.active || state.reloading || state.ammo === M4.magazine || state.reserve === 0) return
-    state.reloading = true; reloadTimer = M4.reload; reloadCue = 0; state.reloadProgress = 0; flashTimer = 0
+    const profile = activeWeapon()
+    if (!state.active || state.reloading || state.ammo === profile.magazine || state.reserve === 0) return
+    state.reloading = true; reloadTimer = profile.reload; reloadCue = 0; state.reloadProgress = 0; flashTimer = 0
   }
   function shoot() {
     if (shotTimer > 0 || state.reloading) return
+    const profile = activeWeapon()
     if (state.ammo === 0) { shotTimer = .3; audio.play('empty'); reload(); return }
-    state.ammo--; shotTimer += M4.interval; flashTimer = .035; audio.play('shot'); viewmodel?.eject()
+    state.ammo--; weaponAmmo[activeWeaponId].ammo = state.ammo; shotTimer += profile.interval; flashTimer = .035; audio.play('shot'); viewmodel?.eject()
     scene.updateMatrixWorld(true)
-    const spread = rifleSpread(movementSpeed, !!player?.grounded, handling.heat)
+    const spread = rifleSpread(movementSpeed, !!player?.grounded, handling.heat) * profile.spreadScale
     // Uniform angular disk, independent of aspect ratio and resolution.
     const radius = Math.sqrt(Math.random()) * spread, angle = Math.random() * Math.PI * 2
     const shotDirection = new T.Vector3(Math.cos(angle) * radius, Math.sin(angle) * radius, -1).normalize().applyQuaternion(camera.quaternion)
@@ -192,13 +223,13 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       let headshot = false
       while (headObject && headObject !== enemy.root) { if (headObject.userData.head || headObject.name === 'mixamorigHead') headshot = true; headObject = headObject.parent }
       particles.hitImpact(hit!.point, shotDirection.clone().negate(), headshot)
-      enemy.health -= headshot ? 100 : 34; state.hit = .15; audio.play('hit')
+      enemy.health -= headshot ? profile.headDamage : profile.bodyDamage; state.hit = .15; audio.play('hit')
       state.message = headshot ? '爆头命中' : '命中目标'
       enemy.operator.react(enemy.health <= 0 ? 'death' : 'hit')
       if (enemy.health <= 0) {
         state.kills++
         state.message = headshot ? '爆头击杀 +1' : '击杀 +1'
-        pushKill('YOU', enemy.name, headshot)
+        pushKill('YOU', enemy.name, headshot, profile.name)
         if (state.kills === state.total) finish('行动成功')
       }
     }
@@ -233,7 +264,8 @@ export function createCombat(host: HTMLElement, state: CombatState) {
         state.hurtAngle = Math.atan2(rightDot, forwardDot) * 180 / Math.PI
       }
       handling.update(dt)
-      camera.rotation.set(T.MathUtils.clamp(pitch + handling.pitch, -1.48, 1.48), yaw + handling.yaw, 0)
+      const recoilScale = activeWeapon().recoilScale
+      camera.rotation.set(T.MathUtils.clamp(pitch + handling.pitch * recoilScale, -1.48, 1.48), yaw + handling.yaw * recoilScale, 0)
       const dx = Number(keys.has('KeyD')) - Number(keys.has('KeyA')), dz = Number(keys.has('KeyS')) - Number(keys.has('KeyW'))
       direction.set(dx, 0, dz).normalize().applyAxisAngle(new T.Vector3(0, 1, 0), yaw).multiplyScalar(keys.has('ShiftLeft') || keys.has('ShiftRight') ? M4.walkSpeed : M4.speed)
       if (player) {
@@ -248,10 +280,16 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       camera.getWorldDirection(listenerForward); audio.listener(camera.position, listenerForward)
       if (movementSpeed > .5 && stepTimer <= 0 && player?.grounded) { audio.play('step', undefined, 0, keys.has('ShiftLeft') || keys.has('ShiftRight')); stepTimer = movementSpeed < 2.5 ? .52 : .34 }
       if (state.reloading) {
+        const profile = activeWeapon()
         reloadTimer = Math.max(0, reloadTimer - dt)
-        const progress = M4.reload - reloadTimer; state.reloadProgress = progress / M4.reload
+        const progress = profile.reload - reloadTimer; state.reloadProgress = progress / profile.reload
         while (reloadCue < reloadCues.length && progress >= reloadCues[reloadCue]!.at) audio.play(reloadCues[reloadCue++]!.sound)
-        if (reloadTimer <= 0) { const count = Math.min(M4.magazine - state.ammo, state.reserve); state.ammo += count; state.reserve -= count; state.reloading = false; state.reloadProgress = 0 }
+        if (reloadTimer <= 0) {
+          const count = Math.min(profile.magazine - state.ammo, state.reserve)
+          state.ammo += count; state.reserve -= count
+          weaponAmmo[activeWeaponId].ammo = state.ammo; weaponAmmo[activeWeaponId].reserve = state.reserve
+          state.reloading = false; state.reloadProgress = 0
+        }
       }
       if (firing && state.active) shoot()
       else shotTimer = Math.max(0, shotTimer)
@@ -260,8 +298,8 @@ export function createCombat(host: HTMLElement, state: CombatState) {
         state.killfeed[i]!.ttl -= dt
         if (state.killfeed[i]!.ttl <= 0) state.killfeed.splice(i, 1)
       }
-      state.spread = rifleSpread(movementSpeed, !!player?.grounded, handling.heat)
-      camera.rotation.set(T.MathUtils.clamp(pitch + handling.pitch, -1.48, 1.48), yaw + handling.yaw, 0)
+      state.spread = rifleSpread(movementSpeed, !!player?.grounded, handling.heat) * activeWeapon().spreadScale
+      camera.rotation.set(T.MathUtils.clamp(pitch + handling.pitch * recoilScale, -1.48, 1.48), yaw + handling.yaw * recoilScale, 0)
       for (const enemy of enemies) {
         if (enemy.health <= 0) { enemy.operator.update(dt, false); continue }
         if (!state.active) continue
@@ -296,7 +334,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
           if (hitPlayer) {
             state.health = Math.max(0, state.health - 9); state.hurt = .65
             hurtSource = { x: enemy.root.position.x, z: enemy.root.position.z }
-            if (!state.health) { pushKill(enemy.name, 'YOU', false); finish('行动失败') }
+            if (!state.health) { pushKill(enemy.name, 'YOU', false, 'M4A1'); finish('行动失败') }
           }
         }
       }
@@ -383,8 +421,11 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const keydown = (e: KeyboardEvent) => {
     if (!state.active) return
     if (e.code === 'Escape') { pause(); document.exitPointerLock(); return }
-    if (['Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'ShiftLeft', 'ShiftRight'].includes(e.code)) e.preventDefault()
+    if (['Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'ShiftLeft', 'ShiftRight', 'Digit1', 'Digit2', 'Digit3'].includes(e.code)) e.preventDefault()
     keys.add(e.code); if (e.code === 'KeyR') reload(); if (e.code === 'Space' && !e.repeat) player?.jump()
+    if (!e.repeat && e.code === 'Digit1') switchWeapon('m4a1')
+    if (!e.repeat && e.code === 'Digit2') switchWeapon('ak47')
+    if (!e.repeat && e.code === 'Digit3') switchWeapon('scarl')
   }
   const keyup = (e: KeyboardEvent) => { keys.delete(e.code) }
   const blur = () => { pause(); if (document.pointerLockElement === renderer.domElement) document.exitPointerLock() }
@@ -446,6 +487,8 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       // allSettled keeps fulfilled assets available for cleanup if another load fails.
       const results = await Promise.allSettled([
         gltf.loadAsync('/vendor/tactical/m4a1.glb'),
+        gltf.loadAsync('/vendor/tactical/ak47.glb'),
+        gltf.loadAsync('/vendor/tactical/scarl.glb'),
         gltf.loadAsync('/vendor/tactical/soldier-swat.glb'),
         gltf.loadAsync('/vendor/tactical/soldier-tactical.glb'),
         gltf.loadAsync('/vendor/tactical/soldier-animations.glb'),
@@ -454,19 +497,22 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       if (disposed) { disposeAssets(); return }
       const failure = results.find(r => r.status === 'rejected')
       if (failure?.status === 'rejected') throw failure.reason
-      const [rifleResult, swatResult, maskedResult, animationResult] = results
-      if (rifleResult.status !== 'fulfilled' || swatResult.status !== 'fulfilled' || maskedResult.status !== 'fulfilled' || animationResult.status !== 'fulfilled') return
-      const rifleAsset = rifleResult.value, swatBody = swatResult.value.scene, maskedBody = maskedResult.value.scene
-      prepareTacticalAsset(swatBody); prepareTacticalAsset(maskedBody); prepareTacticalAsset(rifleAsset.scene)
+      const [m4Result, akResult, scarResult, swatResult, maskedResult, animationResult] = results
+      if (m4Result.status !== 'fulfilled' || akResult.status !== 'fulfilled' || scarResult.status !== 'fulfilled' || swatResult.status !== 'fulfilled' || maskedResult.status !== 'fulfilled' || animationResult.status !== 'fulfilled') return
+      const m4Scene = m4Result.value.scene, akScene = akResult.value.scene, scarScene = scarResult.value.scene
+      const swatBody = swatResult.value.scene, maskedBody = maskedResult.value.scene
+      prepareTacticalAsset(swatBody); prepareTacticalAsset(maskedBody)
+      prepareTacticalAsset(m4Scene); prepareTacticalAsset(akScene); prepareTacticalAsset(scarScene)
       const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
-      for (const asset of [swatBody, maskedBody, rifleAsset.scene]) asset.traverse(object => { if (object instanceof T.Mesh) for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+      for (const asset of [swatBody, maskedBody, m4Scene, akScene, scarScene]) asset.traverse(object => { if (object instanceof T.Mesh) for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         for (const value of Object.values(material)) if (value instanceof T.Texture) { value.anisotropy = anisotropy; value.needsUpdate = true }
       } })
       operatorTemplates = {
         swat: { body: swatBody, clips: retargetOperatorAnimations(animationResult.value.scene, swatBody, animationResult.value.animations) },
         masked: { body: maskedBody, clips: retargetOperatorAnimations(animationResult.value.scene, maskedBody, animationResult.value.animations) },
       }
-      activeWeaponTemplate = rifleAsset.scene
+      weaponTemplates = { m4a1: m4Scene, ak47: akScene, scarl: scarScene }
+      activeWeaponTemplate = m4Scene
       const currentTemplate = () => operatorTemplates![operatorVariant]
       await mountMap(currentMapId)
       if (disposed || !world) return
@@ -480,7 +526,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
         const tpl = currentTemplate()
         previewOperator = createOperator(tpl.body, tpl.clips, activeWeaponTemplate, skinIndex); preview.add(previewOperator.root)
       }
-      viewmodel = createTacticalViewmodel(rifleAsset.scene, skinIndex); weaponCamera.add(viewmodel.root)
+      viewmodel = createTacticalViewmodel(weaponTemplates[activeWeaponId], skinIndex); weaponCamera.add(viewmodel.root)
       const hdr = await new RGBELoader().loadAsync('/env.hdr')
       if (disposed) { hdr.dispose(); return }
       const pmrem = new T.PMREMGenerator(renderer)
@@ -518,6 +564,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   return {
     start,
     map: switchMap,
+    weapon: switchWeapon,
     reconnect() { network?.reconnect() },
     quality(value: string) {
       quality = value; slowSeconds = fastSeconds = 0
