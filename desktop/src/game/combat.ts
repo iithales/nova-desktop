@@ -11,6 +11,7 @@ import { createTacticalOperator as createOperator, createTacticalViewmodel, prep
 import { partitionMap } from './map-render'
 import { upgradeMapMaterials } from './map-materials'
 import { createAtmosphericSky, SKY_PRESETS } from './sky'
+import { buildDustArenaMap, type ProceduralMapBuild } from './maps/dust-arena'
 import { retargetOperatorAnimations } from './operator-rig'
 type Operator = ReturnType<typeof createOperator>
 import { connectPlayers } from './multiplayer'
@@ -77,6 +78,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const impacts = createImpacts(scene)
   let player: ReturnType<typeof createPlayerController> | undefined, viewmodel: ReturnType<typeof createTacticalViewmodel> | undefined
   let renderMap: ReturnType<typeof partitionMap> | undefined
+  let proceduralMap: ProceduralMapBuild | undefined
   let environment: T.WebGLRenderTarget | undefined
   let world: GameWorld | undefined, previewOperator: Operator | undefined, skinIndex = 0
   const loadedAssets: T.Object3D[] = []
@@ -274,17 +276,19 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     state.loading = true; state.loadError = ''
     try {
       // allSettled keeps fulfilled assets available for cleanup if another load fails.
-      const results = await Promise.allSettled([gltf.loadAsync('/map.glb'), gltf.loadAsync('/vendor/tactical/m4a1.glb'), gltf.loadAsync('/vendor/tactical/soldier-tactical.glb'), gltf.loadAsync('/vendor/tactical/soldier-animations.glb')])
+      const results = await Promise.allSettled([gltf.loadAsync('/vendor/tactical/m4a1.glb'), gltf.loadAsync('/vendor/tactical/soldier-tactical.glb'), gltf.loadAsync('/vendor/tactical/soldier-animations.glb')])
       for (const result of results) if (result.status === 'fulfilled') loadedAssets.push('scene' in result.value ? result.value.scene : result.value)
       if (disposed) { disposeAssets(); return }
       const failure = results.find(r => r.status === 'rejected')
       if (failure?.status === 'rejected') throw failure.reason
-      const [mapResult, rifleResult, bodyResult, animationResult] = results
-      if (mapResult.status !== 'fulfilled' || rifleResult.status !== 'fulfilled' || bodyResult.status !== 'fulfilled' || animationResult.status !== 'fulfilled') return
-      const map = mapResult.value, rifleAsset = rifleResult.value, body = bodyResult.value.scene
+      const [rifleResult, bodyResult, animationResult] = results
+      if (rifleResult.status !== 'fulfilled' || bodyResult.status !== 'fulfilled' || animationResult.status !== 'fulfilled') return
+      const rifleAsset = rifleResult.value, body = bodyResult.value.scene
       prepareTacticalAsset(body); prepareTacticalAsset(rifleAsset.scene)
       const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
-      world = prepareWorld(map.scene); upgradeMapMaterials(world.root, anisotropy)
+      proceduralMap = buildDustArenaMap(anisotropy)
+      world = prepareWorld(proceduralMap.scene, { scaleToWidth: null, spawnHint: proceduralMap.spawnHint, enemySpawnHints: proceduralMap.enemySpawnHints })
+      upgradeMapMaterials(world.root, anisotropy)
       world.root.traverse(object => {
         if (!(object instanceof T.Mesh)) return
         const firstMat = Array.isArray(object.material) ? object.material[0] : object.material
@@ -353,7 +357,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       window.removeEventListener('resize', resize); window.removeEventListener('blur', blur); document.removeEventListener('pointerlockchange', lock)
       window.removeEventListener('mousemove', move); window.removeEventListener('mousedown', down); window.removeEventListener('mouseup', up)
       window.removeEventListener('keydown', keydown); window.removeEventListener('keyup', keyup); host.removeEventListener('contextmenu', context)
-      previewRenderer?.dispose(); previewRenderer?.domElement.remove(); enemies.forEach(e => e.operator.dispose()); previewOperator?.dispose(); world?.tree.dispose(); renderMap?.dispose(); sky.dispose(); environment?.dispose(); disposeAssets(); viewmodel?.dispose(); renderer.dispose(); renderer.domElement.remove()
+      previewRenderer?.dispose(); previewRenderer?.domElement.remove(); enemies.forEach(e => e.operator.dispose()); previewOperator?.dispose(); world?.tree.dispose(); renderMap?.dispose(); proceduralMap?.dispose(); sky.dispose(); environment?.dispose(); disposeAssets(); viewmodel?.dispose(); renderer.dispose(); renderer.domElement.remove()
     },
   }
 }

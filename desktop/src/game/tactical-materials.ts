@@ -34,6 +34,8 @@ function makeCanvas(size: number): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
   canvas.width = size; canvas.height = size
+  const ctx = canvas.getContext?.('2d')
+  if (!ctx || typeof ctx.createImageData !== 'function') return null
   return canvas
 }
 

@@ -143,3 +143,20 @@ world.root.traverse(o => { if (o.isMesh && o.parent.name.endsWith('_render_chunk
 } })
 console.log(`PASS: map render partition preserves ${beforePartition} triangles across ${partition.chunks} chunks with valid bounds.`)
 partition.dispose(); flatTree.dispose(); world.tree.dispose(); floorMesh.geometry.dispose(); floorMesh.material.dispose()
+
+const tacticalMaterialsUrl = moduleSource('tactical-materials')
+const { buildDustArenaMap } = await import(moduleSource('maps/dust-arena', { '../tactical-materials': tacticalMaterialsUrl }))
+const dust = buildDustArenaMap(4)
+const dustWorld = prepareWorld(dust.scene, { scaleToWidth: null, spawnHint: dust.spawnHint, enemySpawnHints: dust.enemySpawnHints })
+assert.equal(dustWorld.enemySpawns.length, 5, 'Dust Arena places 5 tactical enemy spawns')
+assert.ok(dustWorld.cells.length > 600, `Dust Arena walkable coverage: ${dustWorld.cells.length} cells`)
+const elevatedCells = dustWorld.cells.filter(c => c.point.y > 1.0)
+assert.ok(elevatedCells.length > 20, `Dust Arena elevated Bombsite A/B platforms reachable via stairs (${elevatedCells.length} elevated cells)`)
+for (const pos of dustWorld.enemySpawns) {
+  assert.ok(dustWorld.path(pos, dustWorld.spawn).length > 0, 'Dust Arena enemy spawn reaches player')
+}
+const dustPlayer = createPlayerController(dustWorld)
+for (let i = 0; i < 120; i++) dustPlayer.update(1 / 60, new T.Vector3(0, 0, -4))
+assert.ok(Number.isFinite(dustPlayer.eye.y) && dustPlayer.grounded, 'player walks smoothly on Dust Arena')
+dustWorld.tree.dispose(); dust.dispose()
+console.log(`PASS: Dust Arena CS tactical map (${dustWorld.cells.length} nav cells, ${elevatedCells.length} elevated site cells, 5 connected spawns).`)
