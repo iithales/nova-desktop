@@ -132,24 +132,31 @@ export function createTacticalOperator(template: T.Group, clips: T.AnimationClip
   actions[0]!.play(); mixer.update(.01); root.updateMatrixWorld(true)
   // Measure the posed skin, not its quantized bind-pose bounds. Normalize the
   // actual visible body to 1.8 m and put the soles on the actor's ground origin.
-  let bottom = Infinity, top = -Infinity
   const vertex = new T.Vector3()
-  model.traverseVisible(object => {
-    if (!(object instanceof T.Mesh)) return
-    for (let i = 0; i < object.geometry.attributes.position!.count; i++) {
-      vertex.fromBufferAttribute(object.geometry.attributes.position!, i)
-      if (object instanceof T.SkinnedMesh) object.boneTransform(i, vertex)
-      vertex.applyMatrix4(object.matrixWorld)
-      bottom = Math.min(bottom, vertex.y); top = Math.max(top, vertex.y)
-    }
-  })
-  const scale = 1.8 / (top - bottom)
-  model.scale.multiplyScalar(scale); model.position.multiplyScalar(scale); model.position.y -= bottom * scale
-  root.updateMatrixWorld(true)
+  function normalizeHeight() {
+    root.updateMatrixWorld(true)
+    let bottom = Infinity, top = -Infinity
+    model.traverseVisible(object => {
+      if (!(object instanceof T.Mesh)) return
+      for (let i = 0; i < object.geometry.attributes.position!.count; i++) {
+        vertex.fromBufferAttribute(object.geometry.attributes.position!, i)
+        if (object instanceof T.SkinnedMesh) object.boneTransform(i, vertex)
+        vertex.applyMatrix4(object.matrixWorld)
+        bottom = Math.min(bottom, vertex.y); top = Math.max(top, vertex.y)
+      }
+    })
+    const scale = 1.8 / (top - bottom)
+    model.scale.multiplyScalar(scale); model.position.multiplyScalar(scale); model.position.y -= bottom * scale
+    root.updateMatrixWorld(true)
+  }
+  normalizeHeight()
   const grip = createOperatorGrip(root, weaponTemplate)
   root.traverse(o => { if (o instanceof T.Mesh && o.visible) { o.castShadow = true; o.receiveShadow = true } })
   function fitSupport() { if (!dead) grip.update(reaction === reactions.get('reload')) }
   fitSupport()
+  // Re-normalize after upright head/neck posture correction so standing height remains exact 1.8 m.
+  normalizeHeight()
+  grip.restorePose(); fitSupport()
   const head = root.getObjectByName('mixamorigHead')!
   const hitMaterial = new T.MeshBasicMaterial({ visible: false })
   const bodyGeometry = new T.BoxGeometry(.6, 1.35, .4), headGeometry = new T.SphereGeometry(.16, 10, 8)

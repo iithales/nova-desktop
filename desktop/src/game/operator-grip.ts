@@ -35,16 +35,16 @@ export function createOperatorGrip(root: T.Group, weapon: T.Group) {
         const n = first + joint - 1, name = `Bone_${suffix}${String(n).padStart(3, '0')}`
         const next = joint === 3 ? `${name}_end` : `Bone_${suffix}${String(n + 1).padStart(3, '0')}`
         const direction = sourcePosition(next).sub(sourcePosition(name))
-        // The donor's left thumb is raised for its original weapon. Close it
-        // over this handguard; wrap the right fingers around the M4 pistol grip.
+        // Wrap right fingers tightly around the M4 pistol grip with the index
+        // curved naturally onto the trigger; cup the left hand beneath the handguard.
         const rightCurl = finger === 'Index'
-          ? [[-.3, -.05, -.95], [-.6, -.2, -.75], [-.8, -.1, .2]]
-          : [[-.85, 0, -.53], [-.9, 0, .44], [-.2, 0, 1]]
+          ? [[-.22, -.22, -.95], [-.55, -.28, -.78], [-.88, -.12, .12]]
+          : [[-.82, -.12, -.55], [-.88, -.08, .46], [-.25, .06, .96]]
         if (side === 'Right' && finger !== 'Thumb') direction.fromArray(rightCurl[joint - 1]!)
-        if (side === 'Right' && finger === 'Thumb') direction.fromArray([[-.45, .1, -.89], [-.65, -.35, -.68], [0, -.9, .44]][joint - 1]!)
+        if (side === 'Right' && finger === 'Thumb') direction.fromArray([[-.38, .08, -.92], [-.62, -.38, -.68], [-.15, -.88, .45]][joint - 1]!)
         if (side === 'Left') direction.fromArray((finger === 'Thumb'
-          ? [[.4, .8, .4], [.8, .4, .3], [.9, -.2, .2]]
-          : [[.4, .9, 0], [-.4, .9, 0], [-.95, .2, 0]])[joint - 1]!)
+          ? [[.42, .78, .12], [.82, .38, .12], [.92, -.16, .08]]
+          : [[.52, .85, -.05], [-.28, .94, -.04], [-.92, .28, .02]])[joint - 1]!)
         const local = frame(child.position, new T.Vector3(1, 0, 0))
         const hinge = side === 'Left' ? new T.Vector3(0, 0, 1) : across
         const desired = frame(direction, hinge).multiply(local.invert())
@@ -55,15 +55,20 @@ export function createOperatorGrip(root: T.Group, weapon: T.Group) {
   }
   const right = reference('Right'), left = reference('Left')
   right.wrist.add(new T.Vector3(0, -.05, .07))
-  // Bring the support hand back along the handguard for this body's arm span.
-  left.wrist.set(-.21, -.015, -.16)
+  // Seat the support hand cleanly under the handguard for a natural CS hold.
+  left.wrist.set(-.195, -.03, -.165)
   const support = new T.Object3D(); support.name = 'SupportWrist'; support.position.copy(left.wrist); mount.add(support)
   const trigger = new T.Object3D(); trigger.name = 'TriggerWrist'; trigger.position.copy(right.wrist); mount.add(trigger)
   const stock = new T.Object3D(); stock.name = 'StockContact'; stock.position.set(0, .09, .84); mount.add(stock)
   const shoulder = root.getObjectByName('mixamorigLeftShoulder')!, upper = root.getObjectByName('mixamorigLeftArm')!, forearm = root.getObjectByName('mixamorigLeftForeArm')!
   const rightUpper = root.getObjectByName('mixamorigRightArm')!, rightForearm = root.getObjectByName('mixamorigRightForeArm')!
-  const animatedRotations = new Map([shoulder, upper, forearm, rightUpper, rightForearm, right.hand, left.hand, ...right.fingers.map(finger => finger.bone), ...left.fingers.map(finger => finger.bone)]
-    .map(bone => [bone, bone.quaternion.clone()] as const))
+  const neck = root.getObjectByName('mixamorigNeck'), head = root.getObjectByName('mixamorigHead')
+  const trackedBones: T.Object3D[] = [shoulder, upper, forearm, rightUpper, rightForearm, right.hand, left.hand, ...right.fingers.map(finger => finger.bone), ...left.fingers.map(finger => finger.bone)]
+  if (neck) trackedBones.push(neck)
+  if (head) trackedBones.push(head)
+  const animatedRotations = new Map(trackedBones.map(bone => [bone, bone.quaternion.clone()] as const))
+  const neckLift = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), -.12)
+  const headLift = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), -.07)
   const target = new T.Vector3(), pole = new T.Vector3(), worldRotation = new T.Quaternion(), desired = new T.Quaternion()
   function orient(bone: T.Object3D, rotation: T.Quaternion) {
     desired.copy(worldRotation).multiply(rotation)
@@ -86,12 +91,15 @@ export function createOperatorGrip(root: T.Group, weapon: T.Group) {
       // Seat the stock in the shoulder pocket, then solve both arms to the gun.
       // Donor shooting/reaction wrist tracks were authored for another weapon
       // and would otherwise pull this rifle beyond the support arm's reach.
+      // Lift the hunched donor neck/head slightly so the operator sights downrange.
+      if (neck) { neck.quaternion.multiply(neckLift); neck.updateWorldMatrix(false, true) }
+      if (head) { head.quaternion.multiply(headLift); head.updateWorldMatrix(false, true) }
       mount.rotation.set(0, Math.PI, 0); mount.scale.setScalar(.5)
-      mount.position.copy(root.worldToLocal(rightUpper.getWorldPosition(target))).add(new T.Vector3(.02, -.07, .025))
+      mount.position.copy(root.worldToLocal(rightUpper.getWorldPosition(target))).add(new T.Vector3(.025, -.068, .035))
         .sub(stock.position.clone().multiplyScalar(.5).applyQuaternion(mount.quaternion))
       mount.updateWorldMatrix(false, true); mount.getWorldQuaternion(worldRotation)
       trigger.getWorldPosition(target)
-      pole.set(-.45, 1.05, .12); root.localToWorld(pole)
+      pole.set(-.34, .74, .04); root.localToWorld(pole)
       solveArm(rightUpper, rightForearm, right.hand, target, pole)
       poseHand(right)
       if (!reloading) {
@@ -107,7 +115,7 @@ export function createOperatorGrip(root: T.Group, weapon: T.Group) {
         const shoulderRotation = shoulder.getWorldQuaternion(new T.Quaternion()).premultiply(reach)
         shoulder.quaternion.copy(shoulder.parent!.getWorldQuaternion(new T.Quaternion()).invert().multiply(shoulderRotation)).normalize()
         shoulder.updateWorldMatrix(false, true)
-        pole.set(.4, 1.05, .18); root.localToWorld(pole)
+        pole.set(.26, .72, .22); root.localToWorld(pole)
         solveArm(upper, forearm, left.hand, target, pole)
         poseHand(left)
       }
