@@ -1,0 +1,22 @@
+[package]
+name = "ccf-server"
+version = "0.1.0"
+edition = "2024"
+description = "Standalone CCF multiplayer server"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# Serde rejects unknown fields at runtime; that attribute has no TypeScript equivalent.
+ts-rs = { version = "11.1.0", features = ["no-serde-warnings"] }
+axum = { version = "0.8.9", features = ["ws"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"
+futures-util = { version = "0.3", features = ["sink"] }

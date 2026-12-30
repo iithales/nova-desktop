@@ -1,0 +1,3 @@
+[build]
+# Applies to Tauri CLI builds and Cargo invoked inside src-tauri/.
+jobs = 1

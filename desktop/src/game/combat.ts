@@ -1,0 +1,281 @@
+import * as T from 'three'
+import { CombatAudio } from './audio'
+import { M4, createRifleHandling, rifleSpread, reloadCues } from './handling'
+import { createImpacts } from './impacts'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js'
+import { prepareWorld, type GameWorld } from './world'
+import { createTacticalOperator as createOperator, createTacticalViewmodel, prepareTacticalAsset } from './tactical'
+import { partitionMap } from './map-render'
+import { retargetOperatorAnimations } from './operator-rig'
+type Operator = ReturnType<typeof createOperator>
+import { connectPlayers } from './multiplayer'
+import { createPlayerController } from './player'
+import type { PlayerState } from '../network/protocol'
+
+export interface CombatState {
+  triangles: number; renderScale: number; connection: string; loading: boolean; loadError: string; health: number; ammo: number; reserve: number; kills: number; total: number
+  seconds: number; active: boolean; started: boolean; result: string
+  reloading: boolean; spread: number; reloadProgress: number; hit: number; hurt: number; fps: number; message: string
+}
+type Enemy = { root: T.Group; health: number; cooldown: number; operator: Operator; home: T.Vector3; path: T.Vector3[]; pathTimer: number }
+export function createCombat(host: HTMLElement, state: CombatState) {
+  const renderer = new T.WebGLRenderer({ antialias: true })
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1)); renderer.outputEncoding = T.sRGBEncoding
+  renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.1
+  host.appendChild(renderer.domElement)
+  const scene = new T.Scene(); scene.matrixAutoUpdate = false; scene.background = new T.Color('#9aaeb7'); scene.fog = new T.Fog('#9aaeb7', 65, 200)
+  const camera = new T.PerspectiveCamera(M4.fov, 1, .05, 300); camera.rotation.order = 'YXZ'; scene.add(camera)
+  scene.add(new T.HemisphereLight(0xdcefff, 0x656046, 1.3))
+  const sun = new T.DirectionalLight(0xffe0ad, 1.2); sun.position.set(10, 25, 8); scene.add(sun)
+  const audio = new CombatAudio(), handling = createRifleHandling(), enemies: Enemy[] = []
+  const impacts = createImpacts(scene)
+  let player: ReturnType<typeof createPlayerController> | undefined, viewmodel: ReturnType<typeof createTacticalViewmodel> | undefined
+  let renderMap: ReturnType<typeof partitionMap> | undefined
+  let quality = "auto", renderScale = 1, slowSeconds = 0, fastSeconds = 0, backgroundDirty = true, previewElapsed = 0
+  let environment: T.Texture | undefined
+  let world: GameWorld | undefined, previewOperator: Operator | undefined, skinIndex = 0
+  const loadedAssets: T.Object3D[] = []
+  let network: ReturnType<typeof connectPlayers> | undefined
+  const peers = new Map<string, { operator: Operator; target: PlayerState }>()
+  const draco = new DRACOLoader().setDecoderPath("/vendor/wasm/")
+  const gltf = new GLTFLoader().setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder)
+  const weaponScene = new T.Scene(), weaponCamera = new T.PerspectiveCamera(65, 1, .025, 10)
+  weaponScene.add(weaponCamera, new T.HemisphereLight(0xe6efff, 0x56534b, 1.5))
+  const weaponLight = new T.DirectionalLight(0xffecd4, 1.8); weaponLight.position.set(-2, 3, 4); weaponScene.add(weaponLight)
+  const previewScene = new T.Scene(); previewScene.background = new T.Color(0x1c2d35)
+  previewScene.add(new T.HemisphereLight(0xcceaff, 0x56615b, 2))
+  const rim = new T.DirectionalLight(0xffddb0, 2); rim.position.set(-2, 4, 3); previewScene.add(rim)
+  const preview = new T.Group(); preview.position.set(0, -1, 0); previewScene.add(preview)
+  const previewCamera = new T.PerspectiveCamera(35, 1, .1, 20); previewCamera.position.set(0, .25, 4.3); previewCamera.lookAt(0, 0, 0)
+  let previewRenderer: T.WebGLRenderer | undefined
+  const ray = new T.Raycaster(), keys = new Set<string>(), direction = new T.Vector3()
+  let firing = false, yaw = 0, pitch = 0, shotTimer = 0, reloadTimer = 0, flashTimer = 0, stepTimer = 0
+  let movementSpeed = 0, reloadCue = 0
+  const previousFeet = new T.Vector3(), listenerForward = new T.Vector3()
+  let frame = 0, last = performance.now(), fpsTime = 0, frames = 0, elapsed = 0, disposed = false
+  function reset() {
+    impacts.reset()
+    Object.assign(state, { health: 100, ammo: M4.magazine, reserve: 120, kills: 0, total: 5, seconds: 120, result: '', reloading: false, spread: .0015, reloadProgress: 0, hit: 0, hurt: 0, message: '清除地图内的 5 名敌人' })
+    camera.position.copy(world?.spawn || new T.Vector3()).add(new T.Vector3(0, 1.65, 0)); player?.reset(); yaw = pitch = elapsed = reloadTimer = shotTimer = flashTimer = stepTimer = movementSpeed = 0; firing = false; keys.clear(); direction.set(0, 0, 0); handling.reset(); viewmodel?.reset(); camera.rotation.set(0, 0, 0)
+    enemies.forEach((e, i) => { e.health = 100; e.operator.reset(); e.root.visible = true; e.root.position.copy(e.home); e.cooldown = 2.5 + i * .3; e.path = []; e.pathTimer = i * .23 })
+  }
+  function pause() { state.active = false; firing = false; keys.clear(); direction.set(0, 0, 0); flashTimer = 0; handling.reset(); audio.stop() }
+  function finish(message: string) { state.result = message; pause(); document.exitPointerLock(); if (state.health > 0) audio.play('win') }
+  async function start() {
+    if (disposed || state.loading || state.loadError || !world) return
+    if (!state.started || state.result) reset()
+    state.started = true
+    const sound = audio.unlock().catch(() => { state.message = '音频未能启用，可以静音继续游戏' })
+    try { await renderer.domElement.requestPointerLock() } catch { state.message = '鼠标锁定失败，请再次点击开始' }
+    await sound
+  }
+  function reload() {
+    if (!state.active || state.reloading || state.ammo === M4.magazine || state.reserve === 0) return
+    state.reloading = true; reloadTimer = M4.reload; reloadCue = 0; state.reloadProgress = 0; flashTimer = 0
+  }
+  function shoot() {
+    if (shotTimer > 0 || state.reloading) return
+    if (state.ammo === 0) { shotTimer = .3; audio.play('empty'); reload(); return }
+    state.ammo--; shotTimer += M4.interval; flashTimer = .035; audio.play('shot'); viewmodel?.eject()
+    scene.updateMatrixWorld(true)
+    const spread = rifleSpread(movementSpeed, !!player?.grounded, handling.heat)
+    // Uniform angular disk, independent of aspect ratio and resolution.
+    const radius = Math.sqrt(Math.random()) * spread, angle = Math.random() * Math.PI * 2
+    const shotDirection = new T.Vector3(Math.cos(angle) * radius, Math.sin(angle) * radius, -1).normalize().applyQuaternion(camera.quaternion)
+    ray.set(camera.position, shotDirection)
+    handling.fire()
+    const hits = ray.intersectObjects(enemies.filter(e => e.health > 0).flatMap(e => e.operator.hitTargets), true)
+    const obstruction = world?.tree.rayIntersect(ray.ray)
+    const hit = hits.find(h => !obstruction || h.distance < obstruction.distance), enemyIndex = hit?.object.userData.enemyIndex
+    const enemy = typeof enemyIndex === "number" ? enemies[enemyIndex] : undefined
+    if (!enemy && obstruction) impacts.add(obstruction.position, obstruction.normal)
+    if (enemy) {
+      let headObject: T.Object3D | null = hit!.object
+      let headshot = false
+      while (headObject && headObject !== enemy.root) { if (headObject.userData.head || headObject.name === 'mixamorigHead') headshot = true; headObject = headObject.parent }
+      enemy.health -= headshot ? 100 : 34; state.hit = .15; audio.play('hit')
+      state.message = headshot ? '爆头命中' : '命中目标'
+      enemy.operator.react(enemy.health <= 0 ? 'death' : 'hit')
+      if (enemy.health <= 0) { state.kills++; state.message = headshot ? '爆头击杀 +1' : '击杀 +1'; if (state.kills === state.total) finish('行动成功') }
+    }
+  }
+  function tick(now: number) {
+    if (disposed) return
+    frame = requestAnimationFrame(tick)
+    const realDt = Math.max(0, (now - last) / 1000), dt = Math.min(realDt, .1); last = now; frames++; fpsTime += realDt
+    if (fpsTime >= .5) {
+      state.fps = Math.round(frames / fpsTime)
+      if (quality === 'auto' && state.active && elapsed > 4) {
+        slowSeconds = state.fps < 48 ? slowSeconds + fpsTime : 0
+        fastSeconds = state.fps > 58 ? fastSeconds + fpsTime : 0
+        if (slowSeconds >= 2 && renderScale > .65) { renderScale = Math.max(.65, renderScale - .1); renderer.setPixelRatio(renderScale); slowSeconds = 0 }
+        else if (fastSeconds >= 10 && renderScale < 1) { renderScale = Math.min(1, renderScale + .05); renderer.setPixelRatio(renderScale); fastSeconds = 0 }
+      }
+      state.renderScale = Math.round(renderScale * 100); frames = fpsTime = 0
+    }
+    if (state.active) {
+      elapsed += dt; state.seconds = Math.max(0, Math.ceil(120 - elapsed)); if (!state.seconds) { finish('时间到 · 行动结束'); return }
+      shotTimer = Math.max(-dt, shotTimer - dt); flashTimer -= dt; stepTimer -= dt; state.hit = Math.max(0, state.hit - dt); state.hurt = Math.max(0, state.hurt - dt)
+      handling.update(dt)
+      camera.rotation.set(T.MathUtils.clamp(pitch + handling.pitch, -1.48, 1.48), yaw + handling.yaw, 0)
+      const dx = Number(keys.has('KeyD')) - Number(keys.has('KeyA')), dz = Number(keys.has('KeyS')) - Number(keys.has('KeyW'))
+      direction.set(dx, 0, dz).normalize().applyAxisAngle(new T.Vector3(0, 1, 0), yaw).multiplyScalar(keys.has('ShiftLeft') || keys.has('ShiftRight') ? M4.walkSpeed : M4.speed)
+      if (player) {
+        previousFeet.copy(player.position)
+        camera.position.copy(player.update(dt, direction))
+        const measuredSpeed = Math.hypot(player.position.x - previousFeet.x, player.position.z - previousFeet.z) / Math.max(dt, .001)
+        movementSpeed += (measuredSpeed - movementSpeed) * (1 - Math.exp(-18 * dt))
+        if (world && player.position.y < world.spawn.y - 30) { player.reset(); state.health = Math.max(0, state.health - 20); if (!state.health) finish('行动失败') }
+      }
+      camera.getWorldDirection(listenerForward); audio.listener(camera.position, listenerForward)
+      if (movementSpeed > .5 && stepTimer <= 0 && player?.grounded) { audio.play('step', undefined, 0, keys.has('ShiftLeft') || keys.has('ShiftRight')); stepTimer = movementSpeed < 2.5 ? .52 : .34 }
+      if (state.reloading) {
+        reloadTimer = Math.max(0, reloadTimer - dt)
+        const progress = M4.reload - reloadTimer; state.reloadProgress = progress / M4.reload
+        while (reloadCue < reloadCues.length && progress >= reloadCues[reloadCue]!.at) audio.play(reloadCues[reloadCue++]!.sound)
+        if (reloadTimer <= 0) { const count = Math.min(M4.magazine - state.ammo, state.reserve); state.ammo += count; state.reserve -= count; state.reloading = false; state.reloadProgress = 0 }
+      }
+      if (firing && state.active) shoot()
+      else shotTimer = Math.max(0, shotTimer)
+      state.spread = rifleSpread(movementSpeed, !!player?.grounded, handling.heat)
+      camera.rotation.set(T.MathUtils.clamp(pitch + handling.pitch, -1.48, 1.48), yaw + handling.yaw, 0)
+      for (const enemy of enemies) {
+        if (enemy.health <= 0) { enemy.operator.update(dt, false); continue }
+        if (!state.active) continue
+        const origin = enemy.root.position.clone().add(new T.Vector3(0, 1.5, 0)), target = camera.position.clone().sub(origin), distance = target.length()
+        enemy.root.rotation.y = Math.atan2(target.x, target.z)
+        enemy.cooldown -= dt
+        ray.set(origin, target.normalize()); const obstruction = world?.tree.rayIntersect(ray.ray)
+        const visible = !obstruction || obstruction.distance > distance
+        let moving = false
+        enemy.pathTimer -= dt
+        if (distance > 5 || !visible) {
+          if (enemy.pathTimer <= 0) { enemy.path = world?.path(enemy.root.position, player?.position || camera.position) || []; enemy.pathTimer = 1.5 }
+          const waypoint = enemy.path[0]
+          if (waypoint) {
+            const delta = waypoint.clone().sub(enemy.root.position)
+            if (delta.length() < .2) enemy.path.shift()
+            else {
+              const next = enemy.root.position.clone().addScaledVector(delta.normalize(), Math.min(dt * 1.7, enemy.root.position.distanceTo(waypoint)))
+              const valid = world?.walk(enemy.root.position, next.x, next.z)
+              if (valid) { enemy.root.position.copy(valid); moving = true }
+            }
+          }
+        }
+        enemy.operator.update(dt, moving)
+        if (visible && distance < 30 && enemy.cooldown <= 0) {
+          enemy.cooldown = 1.1 + Math.random() * .8; enemy.operator.react('shoot'); audio.play('enemy', origin, distance)
+          if (Math.random() < .65) { state.health = Math.max(0, state.health - 9); state.hurt = .25; if (!state.health) finish('行动失败') }
+        }
+      }
+      if (state.ammo === 0 && state.reserve === 0 && !state.result) finish('弹药耗尽 · 行动结束')
+      viewmodel?.update(dt, movementSpeed > .5 && !!player?.grounded, handling.kick, state.reloading ? reloadTimer : 0, flashTimer > 0, elapsed)
+    }
+    if (world && state.started) network?.send({ x: (player?.position.x ?? camera.position.x) * 200, y: (player?.position.y ?? camera.position.y - 1.65) * 200, z: (player?.position.z ?? camera.position.z) * 200, rotationX: 0, rotationY: (yaw + Math.PI) * 180 / Math.PI, rotationZ: 0, animation: state.active && direction.lengthSq() > 0 ? 'running' : 'idle' }, now)
+    for (const peer of peers.values()) {
+      const t = peer.target, root = peer.operator.root
+      root.position.lerp(new T.Vector3(t.x / 200, t.y / 200, t.z / 200), 1 - Math.exp(-15 * dt))
+      const angle = t.rotationY * Math.PI / 180
+      root.rotation.y += Math.atan2(Math.sin(angle - root.rotation.y), Math.cos(angle - root.rotation.y)) * (1 - Math.exp(-15 * dt))
+      peer.operator.update(dt, t.animation !== 'idle')
+    }
+    // Static map nodes have matrixAutoUpdate disabled; camera and animated actors still need world matrices each frame.
+    if (state.active || backgroundDirty) { scene.updateMatrixWorld(); renderer.render(scene, camera); backgroundDirty = false; state.triangles = renderer.info.render.triangles }
+    if (viewmodel && state.active) { renderer.autoClear = false; renderer.clearDepth(); renderer.render(weaponScene, weaponCamera); renderer.autoClear = true }
+    previewElapsed = state.active ? 0 : Math.min(previewElapsed + dt, .1)
+    if (previewRenderer && !state.active && previewElapsed >= 1 / 30) {
+      previewOperator?.update(previewElapsed, false); previewElapsed = 0
+      preview.rotation.y = Math.sin(now * .0003) * .3 - .3
+      const canvas = previewRenderer.domElement, w = canvas.clientWidth, h = canvas.clientHeight
+      if (w && h) { const size = previewRenderer.getSize(new T.Vector2()); if (size.x !== w || size.y !== h) previewRenderer.setSize(w, h, false); previewCamera.aspect = w / h; previewCamera.updateProjectionMatrix(); previewRenderer.render(previewScene, previewCamera) }
+    }
+  }
+  const resize = () => { backgroundDirty = true; camera.aspect = host.clientWidth / host.clientHeight; camera.updateProjectionMatrix(); weaponCamera.aspect = camera.aspect; weaponCamera.updateProjectionMatrix(); renderer.setSize(host.clientWidth, host.clientHeight) }
+  const lock = () => {
+    if (document.pointerLockElement === renderer.domElement) state.active = true
+    else if (state.active) pause()
+  }
+  const move = (e: MouseEvent) => { if (state.active) { yaw -= e.movementX * .002; pitch = T.MathUtils.clamp(pitch - e.movementY * .002, -1.4, 1.4); viewmodel?.look(e.movementX, e.movementY) } }
+  const down = (e: MouseEvent) => { if (!state.active) return; if (e.button === 0) firing = true; if (e.button === 2) state.message = 'M4 无瞄准镜 · 使用准星肩射，停步短点射更精准' }
+  const up = (e: MouseEvent) => { if (e.button === 0) firing = false }
+  const keydown = (e: KeyboardEvent) => {
+    if (!state.active) return
+    if (e.code === 'Escape') { pause(); document.exitPointerLock(); return }
+    if (['Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'ShiftLeft', 'ShiftRight'].includes(e.code)) e.preventDefault()
+    keys.add(e.code); if (e.code === 'KeyR') reload(); if (e.code === 'Space' && !e.repeat) player?.jump()
+  }
+  const keyup = (e: KeyboardEvent) => { keys.delete(e.code) }
+  const blur = () => { pause(); if (document.pointerLockElement === renderer.domElement) document.exitPointerLock() }
+  const context = (e: Event) => e.preventDefault()
+  window.addEventListener('resize', resize); window.addEventListener('blur', blur); document.addEventListener('pointerlockchange', lock)
+  window.addEventListener('mousemove', move); window.addEventListener('mousedown', down); window.addEventListener('mouseup', up)
+  window.addEventListener('keydown', keydown); window.addEventListener('keyup', keyup); host.addEventListener('contextmenu', context)
+  async function load() {
+    state.loading = true; state.loadError = ''
+    try {
+      // allSettled keeps fulfilled assets available for cleanup if another load fails.
+      const results = await Promise.allSettled([gltf.loadAsync('/map.glb'), gltf.loadAsync('/vendor/tactical/m4a1.glb'), gltf.loadAsync('/vendor/tactical/soldier-tactical.glb'), gltf.loadAsync('/vendor/tactical/soldier-animations.glb')])
+      for (const result of results) if (result.status === 'fulfilled') loadedAssets.push('scene' in result.value ? result.value.scene : result.value)
+      if (disposed) { disposeAssets(); return }
+      const failure = results.find(r => r.status === 'rejected')
+      if (failure?.status === 'rejected') throw failure.reason
+      const [mapResult, rifleResult, bodyResult, animationResult] = results
+      if (mapResult.status !== 'fulfilled' || rifleResult.status !== 'fulfilled' || bodyResult.status !== 'fulfilled' || animationResult.status !== 'fulfilled') return
+      const map = mapResult.value, rifleAsset = rifleResult.value, body = bodyResult.value.scene
+      prepareTacticalAsset(body); prepareTacticalAsset(rifleAsset.scene)
+      world = prepareWorld(map.scene); scene.add(world.root); player = createPlayerController(world); renderMap = partitionMap(world.root)
+      // The map never moves: stop rebuilding its hierarchy's world matrices every frame.
+      world.root.traverse(object => { object.matrixAutoUpdate = false })
+      const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
+      for (const asset of [body, rifleAsset.scene]) asset.traverse(object => { if (object instanceof T.Mesh) for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+        for (const value of Object.values(material)) if (value instanceof T.Texture) { value.anisotropy = anisotropy; value.needsUpdate = true }
+      } })
+      const clips = retargetOperatorAnimations(animationResult.value.scene, body, animationResult.value.animations)
+      for (const [index, position] of world.enemySpawns.entries()) {
+        const operator = createOperator(body, clips, rifleAsset.scene, 2)
+        operator.root.position.copy(position); operator.root.traverse(o => { o.userData.enemyIndex = index }); scene.add(operator.root)
+        enemies.push({ root: operator.root, operator, home: position.clone(), health: 100, cooldown: 2.5, path: [], pathTimer: 0 })
+      }
+      previewOperator = createOperator(body, clips, rifleAsset.scene, skinIndex); preview.add(previewOperator.root)
+      viewmodel = createTacticalViewmodel(rifleAsset.scene, skinIndex); weaponCamera.add(viewmodel.root)
+      const hdr = await new RGBELoader().loadAsync('/env.hdr')
+      if (disposed) { hdr.dispose(); return }
+      environment = hdr; hdr.mapping = T.EquirectangularReflectionMapping; scene.environment = hdr; weaponScene.environment = hdr; previewScene.environment = hdr
+      reset(); backgroundDirty = true
+      network = connectPlayers((players, self) => {
+        for (const [id, peer] of peers) if (!players[id]) { scene.remove(peer.operator.root); peer.operator.dispose(); peers.delete(id) }
+        for (const [id, player] of Object.entries(players)) {
+          if (id === self || !player) continue
+          let peer = peers.get(id)
+          if (!peer) { const operator = createOperator(body, clips, rifleAsset.scene, 1); operator.root.position.set(player.x / 200, player.y / 200, player.z / 200); scene.add(operator.root); peer = { operator, target: player }; peers.set(id, peer) }
+          peer.target = player
+        }
+      }, status => state.connection = status)
+    } catch (error) { if (!disposed) state.loadError = `地图或人物加载失败：${error instanceof Error ? error.message : String(error)}` }
+    finally { state.loading = false; draco.dispose() }
+  }
+  function disposeAssets() {
+    const geometries = new Set<T.BufferGeometry>(), mats = new Set<T.Material>(), textures = new Set<T.Texture>()
+    loadedAssets.forEach(root => root.traverse(o => { if (o instanceof T.Mesh) { geometries.add(o.geometry); for (const mat of Array.isArray(o.material) ? o.material : [o.material]) { mats.add(mat); for (const value of Object.values(mat)) if (value instanceof T.Texture) textures.add(value) } } }))
+    textures.forEach(t => t.dispose()); mats.forEach(m => m.dispose()); geometries.forEach(g => g.dispose()); loadedAssets.length = 0
+  }
+  reset(); resize(); frame = requestAnimationFrame(tick); void load()
+  return {
+    start,
+    reconnect() { network?.reconnect() },
+    quality(value: string) { quality = value; slowSeconds = fastSeconds = 0; renderScale = value === 'low' ? .75 : value === 'high' ? Math.min(devicePixelRatio, 1.5) : 1; renderer.setPixelRatio(renderScale); backgroundDirty = true },
+    preview(element: HTMLElement) { previewRenderer = new T.WebGLRenderer({ antialias: true }); previewRenderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); previewRenderer.outputEncoding = T.sRGBEncoding; previewRenderer.toneMapping = T.ACESFilmicToneMapping; previewRenderer.domElement.style.cssText = 'width:100%;height:100%;display:block'; element.appendChild(previewRenderer.domElement) },
+    skin(index: number) { skinIndex = index; previewOperator?.setSkin(index); viewmodel?.setSkin(index) },
+    mute(value: boolean) { audio.muted = value },
+    dispose() {
+      disposed = true; network?.dispose(); blur(); cancelAnimationFrame(frame); audio.dispose(); impacts.dispose()
+      window.removeEventListener('resize', resize); window.removeEventListener('blur', blur); document.removeEventListener('pointerlockchange', lock)
+      window.removeEventListener('mousemove', move); window.removeEventListener('mousedown', down); window.removeEventListener('mouseup', up)
+      window.removeEventListener('keydown', keydown); window.removeEventListener('keyup', keyup); host.removeEventListener('contextmenu', context)
+      previewRenderer?.dispose(); previewRenderer?.domElement.remove(); enemies.forEach(e => e.operator.dispose()); previewOperator?.dispose(); world?.tree.dispose(); renderMap?.dispose(); environment?.dispose(); disposeAssets(); viewmodel?.dispose(); renderer.dispose(); renderer.domElement.remove()
+    },
+  }
+}

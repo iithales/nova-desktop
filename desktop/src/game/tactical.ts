@@ -1,0 +1,222 @@
+import * as T from 'three'
+import { solveArm } from './arm-ik'
+import { reloadPose } from './handling'
+import { operatorSkin } from './skins'
+import { createOperatorGrip } from './operator-grip'
+import * as SkeletonModule from 'three/examples/jsm/utils/SkeletonUtils.js'
+const { clone } = SkeletonModule as unknown as { clone(source: T.Object3D): T.Object3D }
+
+// Older Three CPU skinning/raycasting does not normalize interleaved integer weights.
+export function prepareTacticalAsset(root: T.Object3D) {
+  const visited = new Set<T.BufferGeometry>()
+  root.traverse(object => {
+    if (!(object instanceof T.Mesh) || visited.has(object.geometry)) return
+    visited.add(object.geometry)
+    for (const [name, attribute] of Object.entries(object.geometry.attributes) as [string, T.BufferAttribute | T.InterleavedBufferAttribute][]) {
+      if (!attribute.normalized || name === 'skinIndex') continue
+      const array = attribute.array
+      const divisor = array instanceof Uint16Array ? 65535 : array instanceof Uint8Array ? 255 : array instanceof Int16Array ? 32767 : 127
+      const data = new Float32Array(attribute.count * attribute.itemSize)
+      const getters = ['getX', 'getY', 'getZ', 'getW'] as const
+      for (let i = 0; i < attribute.count; i++) for (let k = 0; k < attribute.itemSize; k++) data[i * attribute.itemSize + k] = Math.max(-1, attribute[getters[k]!](i) / divisor)
+      object.geometry.setAttribute(name, new T.BufferAttribute(data, attribute.itemSize))
+    }
+    if (object instanceof T.SkinnedMesh) object.frustumCulled = false
+  })
+}
+
+export function createTacticalOperator(template: T.Group, clips: T.AnimationClip[], weaponTemplate: T.Group, skin = 0) {
+  const root = new T.Group(), model = clone(template) as T.Group
+  root.name = 'TacticalOperator'; root.add(model)
+  const materials = new Map<T.Material, T.MeshStandardMaterial>()
+  root.traverse(object => {
+    if (!(object instanceof T.Mesh)) return
+    // This asset's separate headset floats above its cap; keep the fitted cap/mask.
+    if (!Array.isArray(object.material) && object.material.name === 'HeadphonesT') object.visible = false
+    const copied = (Array.isArray(object.material) ? object.material : [object.material]).map(material => {
+      if (!materials.has(material)) materials.set(material, material.clone() as T.MeshStandardMaterial)
+      return materials.get(material)!
+    })
+    object.material = Array.isArray(object.material) ? copied : copied[0]!
+    if (object instanceof T.SkinnedMesh) object.frustumCulled = false
+  })
+  const mixer = new T.AnimationMixer(root)
+  const idle = clips.find(c => c.name === 'aim_idle'), walk = clips.find(c => c.name === 'aim_walk')
+  if (!idle || !walk) throw new Error('战术人物缺少持枪动画')
+  const actions = [mixer.clipAction(idle), mixer.clipAction(walk)]
+  const reactions = new Map<string, T.AnimationAction>()
+  for (const name of ['shoot', 'hit', 'reload', 'death']) {
+    const clip = clips.find(c => c.name === name)
+    if (!clip) throw new Error(`战术人物缺少 ${name} 动作`)
+    const action = mixer.clipAction(clip).setLoop(T.LoopOnce, 1)
+    action.clampWhenFinished = true; reactions.set(name, action)
+  }
+  let reaction: T.AnimationAction | undefined, reactionTime = 0, dead = false
+  actions[0]!.play(); mixer.update(.01); root.updateMatrixWorld(true)
+  // Measure the posed skin, not its quantized bind-pose bounds. Normalize the
+  // actual visible body to 1.8 m and put the soles on the actor's ground origin.
+  let bottom = Infinity, top = -Infinity
+  const vertex = new T.Vector3()
+  model.traverseVisible(object => {
+    if (!(object instanceof T.Mesh)) return
+    for (let i = 0; i < object.geometry.attributes.position!.count; i++) {
+      vertex.fromBufferAttribute(object.geometry.attributes.position!, i)
+      if (object instanceof T.SkinnedMesh) object.boneTransform(i, vertex)
+      vertex.applyMatrix4(object.matrixWorld)
+      bottom = Math.min(bottom, vertex.y); top = Math.max(top, vertex.y)
+    }
+  })
+  const scale = 1.8 / (top - bottom)
+  model.scale.multiplyScalar(scale); model.position.multiplyScalar(scale); model.position.y -= bottom * scale
+  root.updateMatrixWorld(true)
+  const grip = createOperatorGrip(root, weaponTemplate)
+  function fitSupport() { if (!dead) grip.update(reaction === reactions.get('reload')) }
+  fitSupport()
+  const head = root.getObjectByName('mixamorigHead')!
+  const hitMaterial = new T.MeshBasicMaterial({ visible: false })
+  const bodyGeometry = new T.BoxGeometry(.6, 1.35, .4), headGeometry = new T.SphereGeometry(.16, 10, 8)
+  const bodyHit = new T.Mesh(bodyGeometry, hitMaterial); bodyHit.position.set(0, .85, 0); root.add(bodyHit)
+  const headHit = new T.Mesh(headGeometry, hitMaterial); headHit.userData.head = true
+  headHit.position.copy(head.getWorldPosition(new T.Vector3())).add(new T.Vector3(0, .09, 0)); headHit.updateMatrixWorld(true); head.attach(headHit)
+  let moving = false
+  function setSkin(index: number) {
+    const palette = operatorSkin(index)
+    for (const [source, material] of materials) {
+      material.color.copy((source as T.MeshStandardMaterial).color)
+      const tint = ['Mil_Suit_R5', 'GreenCap'].includes(source.name) ? palette.uniformTint
+        : ['Mil_Suit_R5_Puches', 'Mil_Suit_R5__Plate'].includes(source.name) ? palette.gearTint : undefined
+      if (tint) material.color.multiply(new T.Color().setRGB(tint[0], tint[1], tint[2]))
+    }
+  }
+  setSkin(skin)
+  return {
+    root, head, hitTargets: [bodyHit, headHit], setSkin,
+    react(name: 'shoot' | 'hit' | 'reload' | 'death') {
+      if (dead) return
+      dead = name === 'death'
+      if (dead) grip.release()
+      reaction?.fadeOut(.08)
+      reaction = reactions.get(name)!
+      reaction.reset().setEffectiveWeight(1).fadeIn(.08).play()
+      reactionTime = reaction.getClip().duration
+      actions.forEach(a => a.fadeOut(.08))
+    },
+    reset() {
+      grip.restorePose()
+      mixer.stopAllAction(); reaction = undefined; reactionTime = 0; dead = false; moving = false
+      actions[0]!.reset().setEffectiveWeight(1).play(); mixer.update(0); fitSupport()
+    },
+    update(dt: number, walking: boolean) {
+      if (reaction && !dead) {
+        reactionTime -= dt
+        if (reactionTime <= .15) {
+          reaction.fadeOut(.15); reaction = undefined; moving = walking
+          actions[moving ? 1 : 0]!.reset().fadeIn(.15).play()
+        }
+      }
+      if (!reaction && !dead && walking !== moving) { actions[moving ? 1 : 0]!.fadeOut(.18); actions[walking ? 1 : 0]!.reset().fadeIn(.18).play(); moving = walking }
+      if (!dead) grip.restorePose()
+      mixer.update(dt); fitSupport()
+    },
+    dispose() { mixer.stopAllAction(); mixer.uncacheRoot(root); root.traverse(o => { if (o instanceof T.SkinnedMesh) o.skeleton.dispose() }); materials.forEach(m => m.dispose()); hitMaterial.dispose(); bodyGeometry.dispose(); headGeometry.dispose() },
+  }
+}
+
+export function createTacticalViewmodel(template: T.Group, skin = 0) {
+  const root = new T.Group(), rig = clone(template) as T.Group
+  root.name = 'M4Viewmodel'; rig.scale.setScalar(.5); root.add(rig)
+  const armMaterials = new Map<T.Material, T.MeshStandardMaterial>()
+  rig.traverse(object => {
+    if (!(object instanceof T.Mesh)) return
+    const copied = (Array.isArray(object.material) ? object.material : [object.material]).map(material => {
+      if (material.name !== 'arms') return material
+      if (!armMaterials.has(material)) armMaterials.set(material, material.clone() as T.MeshStandardMaterial)
+      return armMaterials.get(material)!
+    })
+    object.material = Array.isArray(object.material) ? copied : copied[0]!
+  })
+  function setSkin(index: number) {
+    const palette = operatorSkin(index)
+    // Compensate for the dark authored albedo while retaining its camouflage,
+    // stitching, normal and roughness maps. Only the sleeve/glove material changes.
+    for (const material of armMaterials.values()) material.color.setHex(palette.clothes).convertSRGBToLinear().multiplyScalar(6)
+  }
+  setSkin(skin)
+  const muzzle = rig.getObjectByName('MuzzleSocket')!, magazine = rig.getObjectByName('Magazine')!
+  const magazineGrip = rig.getObjectByName('MagazineGripSocket')!, handle = rig.getObjectByName('ChargingHandle')!
+  const magazinePosition = magazine.position.clone(), handlePosition = handle.position.clone()
+  const control = rig.getObjectByName('IK_Hand_Cntrl_L')!, upper = rig.getObjectByName('UpArm_L')!, forearm = rig.getObjectByName('Forearm_L')!
+  const hand = rig.getObjectByName('Hand_L')!, controlPosition = control.position.clone(), controlRotation = control.quaternion.clone()
+  const upperRotation = upper.quaternion.clone(), forearmRotation = forearm.quaternion.clone()
+  root.updateMatrixWorld(true)
+  // The imported FPS rig has independent hand controllers, so explicitly solve
+  // the arm chain too. Moving only the controller would detach the wrist.
+  const wrist = new T.Object3D(); wrist.name = 'FPLeftWristEnd'; wrist.position.copy(hand.getWorldPosition(new T.Vector3())); wrist.updateMatrixWorld(true); forearm.attach(wrist)
+  const wristTarget = new T.Vector3(), restingWrist = new T.Vector3(), pole = new T.Vector3(), position = new T.Vector3(), target = new T.Vector3()
+  const flashGeometry = new T.PlaneGeometry(.1, .1)
+  const pixels = new Uint8Array(32 * 32 * 4)
+  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
+    const dx = (x - 15.5) / 15.5, dy = (y - 15.5) / 15.5, radius = Math.hypot(dx, dy), angle = Math.atan2(dy, dx)
+    const edge = .45 + .25 * Math.pow(Math.cos(angle * 4), 8), alpha = Math.max(0, 1 - radius / edge)
+    const i = (y * 32 + x) * 4; pixels[i] = 255; pixels[i + 1] = 190 + 65 * alpha; pixels[i + 2] = 80 + 175 * alpha; pixels[i + 3] = Math.round(alpha * 255)
+  }
+  const flashTexture = new T.DataTexture(pixels, 32, 32); flashTexture.needsUpdate = true
+  const flashMaterial = new T.MeshBasicMaterial({ map: flashTexture, transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide, toneMapped: false })
+  const flash = new T.Mesh(flashGeometry, flashMaterial); root.add(flash); flash.visible = false
+  const flashLight = new T.PointLight(0xffb961, 0, 1.4); root.add(flashLight)
+  const port = rig.getObjectByName('EjectionPort')!
+  const casingGeometry = new T.CylinderGeometry(.0035, .0035, .019, 6), casingMaterial = new T.MeshStandardMaterial({ color: 0xb3974e, metalness: .7, roughness: .35 })
+  const casings = Array.from({ length: 8 }, () => { const mesh = new T.Mesh(casingGeometry, casingMaterial); mesh.visible = false; root.add(mesh); return { mesh, velocity: new T.Vector3(), life: 0 } })
+  let casingIndex = 0
+  let swayX = 0, swayY = 0, movement = 0
+  root.position.set(.13, -.14, -.14)
+  return {
+    root, setSkin,
+    eject() {
+      const casing = casings[casingIndex++ % casings.length]!
+      root.updateWorldMatrix(true, true); port.getWorldPosition(position)
+      casing.mesh.position.copy(root.worldToLocal(position)); casing.mesh.visible = true; casing.life = .5
+      casing.velocity.set(.8 + Math.random() * .3, .5 + Math.random() * .2, .25)
+    },
+    look(x: number, y: number) { swayX = T.MathUtils.clamp(swayX + x * .00009, -.018, .018); swayY = T.MathUtils.clamp(swayY + y * .00007, -.014, .014) },
+    reset() { swayX = swayY = movement = 0; casings.forEach(c => { c.life = 0; c.mesh.visible = false }); root.position.set(.13, -.14, -.14); root.rotation.set(0, 0, 0) },
+    update(dt: number, moving: boolean, kick: number, reloadRemaining: number, fire: boolean, time: number) {
+      const pose = reloadPose(reloadRemaining)
+      for (const casing of casings) if (casing.life > 0) {
+        casing.life -= dt; casing.mesh.visible = casing.life > 0; casing.velocity.y -= 3 * dt
+        casing.mesh.position.addScaledVector(casing.velocity, dt); casing.mesh.rotation.x += dt * 19; casing.mesh.rotation.z += dt * 13
+      }
+      movement += ((moving ? 1 : 0) - movement) * (1 - Math.exp(-10 * dt))
+      swayX *= Math.exp(-12 * dt); swayY *= Math.exp(-12 * dt)
+      const bobX = Math.sin(time * 9) * .003 * movement, bobY = Math.cos(time * 18) * .002 * movement
+      target.set(.13 + swayX + bobX - pose.lower * .025, -.14 + swayY + bobY + pose.lower * .03, -.14 + kick * .8 - pose.lower * .07)
+      root.position.lerp(target, 1 - Math.exp(-24 * dt))
+      root.rotation.set(kick * .7 + pose.lower * .1, -swayX * .8 + pose.lower * .4, -.03 + pose.lower * .35)
+      magazine.position.copy(magazinePosition); magazine.position.y -= .34 * pose.magazine
+      handle.position.copy(handlePosition); handle.position.z += .075 * pose.bolt
+      upper.quaternion.copy(upperRotation); forearm.quaternion.copy(forearmRotation)
+      control.position.copy(controlPosition); control.quaternion.copy(controlRotation)
+      control.quaternion.multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), -.65 * pose.reach - .7 * pose.bolt))
+      root.updateMatrixWorld(true)
+      control.getWorldPosition(restingWrist)
+      magazineGrip.getWorldPosition(wristTarget)
+      // Grip the side of the magazine, and keep hand + magazine together during removal/insertion.
+      position.set(-.075, -.045, .07).applyQuaternion(rig.getWorldQuaternion(new T.Quaternion())).multiplyScalar(.5)
+      wristTarget.add(position); wristTarget.lerpVectors(restingWrist, wristTarget, pose.reach)
+      if (pose.bolt > 0) {
+        handle.getWorldPosition(position); position.x -= .04
+        wristTarget.lerp(position, pose.bolt)
+      }
+      control.position.copy(control.parent!.worldToLocal(wristTarget.clone()))
+      pole.set(-.42, -.25, .3); rig.localToWorld(pole)
+      solveArm(upper, forearm, wrist, wristTarget, pole)
+      root.updateMatrixWorld(true)
+      flash.visible = fire; flashLight.intensity = fire ? 1.4 : 0
+      if (fire) {
+        muzzle.getWorldPosition(position); flash.position.copy(root.worldToLocal(position)); flashLight.position.copy(flash.position)
+        flash.rotation.z = Math.random() * Math.PI; flash.scale.setScalar(.8 + Math.random() * .5)
+      }
+    },
+    dispose() { rig.traverse(o => { if (o instanceof T.SkinnedMesh) o.skeleton.dispose() }); armMaterials.forEach(material => material.dispose()); casingGeometry.dispose(); casingMaterial.dispose(); flashTexture.dispose(); flashGeometry.dispose(); flashMaterial.dispose() },
+  }
+}

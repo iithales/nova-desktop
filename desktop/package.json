@@ -1,0 +1,32 @@
+{
+  "name": "@ccf/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tauri dev",
+    "dev:web": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "build:desktop": "tauri build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "test:game": "node scripts/test-movement.mjs && node scripts/test-world.mjs && node scripts/test-tactical.mjs && node scripts/test-handling.mjs && node scripts/test-audio.mjs"
+  },
+  "dependencies": {
+    "three": "0.142.0",
+    "three-mesh-bvh": "0.5.23",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "@types/node": "^22",
+    "@types/three": "0.141.0",
+    "@vitejs/plugin-vue": "^6.0.7",
+    "typescript": "~6.0.3",
+    "vite": "^8.0.16",
+    "vue-tsc": "^3.3.5"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

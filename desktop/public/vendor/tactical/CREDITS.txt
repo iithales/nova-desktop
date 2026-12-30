@@ -1,0 +1,44 @@
+Tactical model credits
+
+Firearm audio: The Free Firearm Sound Library (CC0), distributed/edited by cktang88/3d-fps and operation-steel-tide.
+https://github.com/buddingmonkey/FreeFirearmsSFXLibrary
+Local audio files: shot.ogg, enemy.ogg, reload.ogg, reloadEnd.ogg, empty.ogg.
+Source paths: public/assets/audio/guns/m4a1_{player_near,enemy_distant}.ogg and public/assets/audio/foley/rifle_{magout,magin,dry}.ogg.
+
+Legacy soldier / animation donor (mesh no longer displayed): "Free Military Soldier Rigged" by BAMEN
+https://sketchfab.com/3d-models/free-military-soldier-rigged-e9c56308a67d4a3db62e914fafa4d198
+License: CC BY 4.0
+
+M4A1: Firewarden3D
+https://sketchfab.com/3d-models/m4a1-40d8ef818c7549a896371cbb1f64fec6
+License: CC BY 4.0
+
+FPS Arms: bumstrum / DJMaesen
+https://sketchfab.com/3d-models/fps-arms-9452ce4cddde4110a4fd73e555a8e412
+License: CC BY 4.0
+
+FPS AK-74M Animations (rig / grip source): ccransh
+https://sketchfab.com/3d-models/fps-ak-74m-animations-94be8385c402474cacd39bc096c6ca14
+License: CC BY 4.0
+
+Active character mesh: Military Tactical Suit Lowpoly/Gameready by DanlyVostok
+https://sketchfab.com/3d-models/military-tactical-suit-lowpolygameready-ef698ce36b1545a78ce592dd3db4c7ed
+License: CC BY 4.0
+Local file: soldier-tactical.glb. Used for the menu preview, enemies and network players.
+Includes the author's clothing, mask, vest, pouches, cap, gloves, knee pads and boots,
+with embedded base-color, normal and metallic/roughness textures.
+Runtime modifications: Mixamo joint-name normalization; six animations retargeted
+from soldier-animations.glb, preserving target limb lengths; posed body normalized
+to 1.8 metres with grounded soles; floating headset hidden; uniform/gear tint variants.
+
+Animation sources: Quaternius Universal Animation Library 1/2 Standard (CC0).
+Additional bundled mocap: 100STYLE, Ian Mason, Sebastian Starke and Taku Komura (CC BY 4.0).
+https://zenodo.org/records/8127870
+
+Asset redistribution, rig fitting and format conversion: cktang88/3d-fps
+https://github.com/cktang88/3d-fps
+Downloaded from its public/assets/models directory.
+Local modifications: runtime scaling, color tints, shoulder-anchored rifle, two-arm IK with clavicle reach, palm-frame calibration from the FPS rig, M4-specific finger/thumb curl, first-person reload/bolt motion, muzzle flash and casing effects. Audio recordings are trimmed at decode time and mixed with spatial attenuation; footsteps, bolt and hit layers are generated at runtime. No Counter-Strike assets are included.
+
+CC BY 4.0 license: https://creativecommons.org/licenses/by/4.0/
+These credits do not imply endorsement by the original authors.
