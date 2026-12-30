@@ -12,6 +12,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js'
 import { prepareWorld, type GameWorld } from './world'
 import { createTacticalOperator as createOperator, createTacticalViewmodel, prepareTacticalAsset } from './tactical'
+import { createAnimatedViewmodel, type AnimatedViewmodelConfig } from './animated-viewmodel'
 import { partitionMap } from './map-render'
 import { upgradeMapMaterials } from './map-materials'
 import { createAtmosphericSky, SKY_PRESETS } from './sky'
@@ -100,7 +101,8 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     state.killfeed.push({ id: ++killFeedSeq, killer, victim, weapon: weaponLabel, headshot, ttl: 5.5, self: killer === 'YOU' || victim === 'YOU' })
     if (state.killfeed.length > 5) state.killfeed.shift()
   }
-  let player: ReturnType<typeof createPlayerController> | undefined, viewmodel: ReturnType<typeof createTacticalViewmodel> | undefined
+  type ActiveViewmodel = ReturnType<typeof createTacticalViewmodel> | ReturnType<typeof createAnimatedViewmodel>
+  let player: ReturnType<typeof createPlayerController> | undefined, viewmodel: ActiveViewmodel | undefined
   let renderMap: ReturnType<typeof partitionMap> | undefined
   let activeMap: LoadedMap | undefined
   let currentMapId: MapId = DEFAULT_MAP_ID
@@ -110,12 +112,40 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   let operatorVariant: 'swat' | 'masked' = 'swat'
   let operatorTemplates: Record<'swat' | 'masked', { body: T.Group; clips: T.AnimationClip[] }> | undefined
   let activeWeaponTemplate: T.Group | undefined
-  let weaponTemplates: Record<WeaponId, T.Group> | undefined
-  let activeWeaponId: WeaponId = 'm4a1'
+  let weaponAssets: Record<WeaponId, { scene: T.Group; animations: T.AnimationClip[] }> | undefined
+  let activeWeaponId: WeaponId = 'ak74m'
   const weaponAmmo: Record<WeaponId, { ammo: number; reserve: number }> = {
+    ak74m: { ammo: 30, reserve: 120 },
+    glock: { ammo: 18, reserve: 90 },
     m4a1: { ammo: 30, reserve: 120 },
-    ak47: { ammo: 30, reserve: 120 },
     scarl: { ammo: 30, reserve: 120 },
+  }
+  const ANIMATED_CONFIGS: Partial<Record<WeaponId, AnimatedViewmodelConfig>> = {
+    ak74m: {
+      name: 'AK74M',
+      scale: .45,
+      rotY: Math.PI,
+      cameraNode: 'Camera',
+      offset: [.072, .052, -.055],
+      muzzleOffset: [.08, -.03, -.78],
+      clips: { idle: 'Rig|AK_Idle', walk: 'Rig|AK_Walk', draw: 'Rig|AK_Draw', shoot: 'Rig|AK_Shot', reload: 'Rig|AK_Reload' },
+      reloadDuration: 2.55,
+    },
+    glock: {
+      name: 'Glock19',
+      scale: 1,
+      rotY: Math.PI,
+      offset: [.045, -1.565, -.065],
+      muzzleOffset: [.09, -.05, -.42],
+      clips: { idle: 'Idle', walk: 'Run', draw: 'Take', shoot: 'Shoot', reload: 'Reload' },
+      reloadDuration: 1.88,
+    },
+  }
+  function buildViewmodel(id: WeaponId): ActiveViewmodel {
+    const asset = weaponAssets![id]
+    const animCfg = ANIMATED_CONFIGS[id]
+    if (animCfg) return createAnimatedViewmodel(asset.scene, asset.animations, animCfg)
+    return createTacticalViewmodel(asset.scene, skinIndex)
   }
   const activeWeapon = () => getWeaponProfile(activeWeaponId)
   const loadedAssets: T.Object3D[] = []
@@ -124,10 +154,16 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const draco = new DRACOLoader().setDecoderPath("/vendor/wasm/")
   const gltf = new GLTFLoader().setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder)
   const weaponScene = new T.Scene(), weaponCamera = new T.PerspectiveCamera(70, 1, .015, 10)
-  const weaponHemi = new T.HemisphereLight(0x9ec6ef, 0x6e5c46, .75)
-  const weaponLight = new T.DirectionalLight(0xfff1d6, 2.2); weaponLight.position.set(2, 3, 2)
-  const weaponRim = new T.DirectionalLight(0x9ec6ef, .45); weaponRim.position.set(-2, 1, -2)
-  weaponScene.add(weaponCamera, weaponHemi, weaponLight, weaponRim)
+  const weaponHemi = new T.HemisphereLight(0x9ec6ef, 0x6e5c46, .38)
+  const weaponLight = new T.DirectionalLight(0xfff1d6, 2.35); weaponLight.position.set(2, 3, 2)
+  weaponLight.castShadow = true
+  weaponLight.shadow.mapSize.set(1024, 1024)
+  weaponLight.shadow.camera.left = -.9; weaponLight.shadow.camera.right = .9
+  weaponLight.shadow.camera.top = .9; weaponLight.shadow.camera.bottom = -.9
+  weaponLight.shadow.camera.near = .2; weaponLight.shadow.camera.far = 8
+  weaponLight.shadow.bias = -.0008; weaponLight.shadow.normalBias = .008
+  const weaponRim = new T.DirectionalLight(0x9ec6ef, .22); weaponRim.position.set(-2, 1, -2)
+  weaponScene.add(weaponCamera, weaponHemi, weaponLight, weaponLight.target, weaponRim)
   const invCamQuat = new T.Quaternion(), localSunDir = new T.Vector3()
   let wasGrounded = true
   const previewScene = new T.Scene(); previewScene.background = new T.Color(0x151a20)
@@ -159,14 +195,16 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   function finish(message: string) { state.result = message; pause(); document.exitPointerLock(); if (state.health > 0) audio.play('win') }
   async function start() {
     if (disposed || state.loading || state.loadError || !world) return
-    if (!state.started || state.result) reset()
+    const fresh = !state.started || !!state.result
+    if (fresh) reset()
     state.started = true
+    if (fresh) viewmodel?.draw()
     const sound = audio.unlock().catch(() => { state.message = '音频未能启用，可以静音继续游戏' })
     try { await renderer.domElement.requestPointerLock() } catch { state.message = '鼠标锁定失败，请再次点击开始' }
     await sound
   }
   function switchWeapon(id: WeaponId) {
-    if (disposed || id === activeWeaponId || !weaponTemplates) return
+    if (disposed || id === activeWeaponId || !weaponAssets) return
     weaponAmmo[activeWeaponId].ammo = state.ammo
     weaponAmmo[activeWeaponId].reserve = state.reserve
     activeWeaponId = id
@@ -179,10 +217,10 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     state.reloading = false; reloadTimer = 0; reloadCue = 0; state.reloadProgress = 0; flashTimer = 0
     handling.reset()
     if (viewmodel) { weaponCamera.remove(viewmodel.root); viewmodel.dispose() }
-    viewmodel = createTacticalViewmodel(weaponTemplates[id], skinIndex)
+    viewmodel = buildViewmodel(id)
     viewmodel.draw()
     weaponCamera.add(viewmodel.root)
-    state.message = `切换主武器 · ${profile.name} (${profile.caliber})`
+    state.message = `切换武器 · ${profile.name} (${profile.caliber})`
     backgroundDirty = true
   }
   function reload() {
@@ -428,11 +466,12 @@ export function createCombat(host: HTMLElement, state: CombatState) {
   const keydown = (e: KeyboardEvent) => {
     if (!state.active) return
     if (e.code === 'Escape') { pause(); document.exitPointerLock(); return }
-    if (['Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'ShiftLeft', 'ShiftRight', 'Digit1', 'Digit2', 'Digit3'].includes(e.code)) e.preventDefault()
+    if (['Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyR', 'ShiftLeft', 'ShiftRight', 'Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(e.code)) e.preventDefault()
     keys.add(e.code); if (e.code === 'KeyR') reload(); if (e.code === 'Space' && !e.repeat) player?.jump()
-    if (!e.repeat && e.code === 'Digit1') switchWeapon('m4a1')
-    if (!e.repeat && e.code === 'Digit2') switchWeapon('ak47')
-    if (!e.repeat && e.code === 'Digit3') switchWeapon('scarl')
+    if (!e.repeat && e.code === 'Digit1') switchWeapon('ak74m')
+    if (!e.repeat && e.code === 'Digit2') switchWeapon('glock')
+    if (!e.repeat && e.code === 'Digit3') switchWeapon('m4a1')
+    if (!e.repeat && e.code === 'Digit4') switchWeapon('scarl')
   }
   const keyup = (e: KeyboardEvent) => { keys.delete(e.code) }
   const blur = () => { pause(); if (document.pointerLockElement === renderer.domElement) document.exitPointerLock() }
@@ -456,8 +495,8 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     sunOffset.set(...loaded.definition.sunOffset)
     sun.color.setHex(loaded.definition.sunColor); sun.intensity = loaded.definition.sunIntensity
     hemiLight.color.setHex(loaded.definition.hemiSky); hemiLight.groundColor.setHex(loaded.definition.hemiGround); hemiLight.intensity = loaded.definition.hemiIntensity
-    weaponLight.color.setHex(loaded.definition.sunColor); weaponLight.intensity = loaded.definition.sunIntensity * .95
-    weaponHemi.color.setHex(loaded.definition.hemiSky); weaponHemi.groundColor.setHex(loaded.definition.hemiGround); weaponHemi.intensity = Math.max(.65, loaded.definition.hemiIntensity * 1.25)
+    weaponLight.color.setHex(loaded.definition.sunColor); weaponLight.intensity = loaded.definition.sunIntensity * 1.02
+    weaponHemi.color.setHex(loaded.definition.hemiSky); weaponHemi.groundColor.setHex(loaded.definition.hemiGround); weaponHemi.intensity = Math.max(.34, loaded.definition.hemiIntensity * .72)
     sky.setSunDirection(sunOffset); sky.applyPreset(loaded.definition.sky, scene)
     world = prepareWorld(loaded.scene, loaded.prepareOptions)
     upgradeMapMaterials(world.root, anisotropy)
@@ -493,8 +532,9 @@ export function createCombat(host: HTMLElement, state: CombatState) {
     try {
       // allSettled keeps fulfilled assets available for cleanup if another load fails.
       const results = await Promise.allSettled([
+        gltf.loadAsync('/vendor/tactical/ak74m-animated.glb'),
+        gltf.loadAsync('/vendor/tactical/glock-animated.glb'),
         gltf.loadAsync('/vendor/tactical/m4a1.glb'),
-        gltf.loadAsync('/vendor/tactical/ak47.glb'),
         gltf.loadAsync('/vendor/tactical/scarl.glb'),
         gltf.loadAsync('/vendor/tactical/soldier-swat.glb'),
         gltf.loadAsync('/vendor/tactical/soldier-tactical.glb'),
@@ -504,22 +544,27 @@ export function createCombat(host: HTMLElement, state: CombatState) {
       if (disposed) { disposeAssets(); return }
       const failure = results.find(r => r.status === 'rejected')
       if (failure?.status === 'rejected') throw failure.reason
-      const [m4Result, akResult, scarResult, swatResult, maskedResult, animationResult] = results
-      if (m4Result.status !== 'fulfilled' || akResult.status !== 'fulfilled' || scarResult.status !== 'fulfilled' || swatResult.status !== 'fulfilled' || maskedResult.status !== 'fulfilled' || animationResult.status !== 'fulfilled') return
-      const m4Scene = m4Result.value.scene, akScene = akResult.value.scene, scarScene = scarResult.value.scene
+      const [ak74Result, glockResult, m4Result, scarResult, swatResult, maskedResult, animationResult] = results
+      if (ak74Result.status !== 'fulfilled' || glockResult.status !== 'fulfilled' || m4Result.status !== 'fulfilled' || scarResult.status !== 'fulfilled' || swatResult.status !== 'fulfilled' || maskedResult.status !== 'fulfilled' || animationResult.status !== 'fulfilled') return
+      const ak74Asset = ak74Result.value, glockAsset = glockResult.value, m4Asset = m4Result.value, scarAsset = scarResult.value
       const swatBody = swatResult.value.scene, maskedBody = maskedResult.value.scene
       prepareTacticalAsset(swatBody); prepareTacticalAsset(maskedBody)
-      prepareTacticalAsset(m4Scene); prepareTacticalAsset(akScene); prepareTacticalAsset(scarScene)
+      prepareTacticalAsset(ak74Asset.scene); prepareTacticalAsset(glockAsset.scene); prepareTacticalAsset(m4Asset.scene); prepareTacticalAsset(scarAsset.scene)
       const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
-      for (const asset of [swatBody, maskedBody, m4Scene, akScene, scarScene]) asset.traverse(object => { if (object instanceof T.Mesh) for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+      for (const asset of [swatBody, maskedBody, ak74Asset.scene, glockAsset.scene, m4Asset.scene, scarAsset.scene]) asset.traverse(object => { if (object instanceof T.Mesh) for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         for (const value of Object.values(material)) if (value instanceof T.Texture) { value.anisotropy = anisotropy; value.needsUpdate = true }
       } })
       operatorTemplates = {
         swat: { body: swatBody, clips: retargetOperatorAnimations(animationResult.value.scene, swatBody, animationResult.value.animations) },
         masked: { body: maskedBody, clips: retargetOperatorAnimations(animationResult.value.scene, maskedBody, animationResult.value.animations) },
       }
-      weaponTemplates = { m4a1: m4Scene, ak47: akScene, scarl: scarScene }
-      activeWeaponTemplate = m4Scene
+      weaponAssets = {
+        ak74m: { scene: ak74Asset.scene, animations: ak74Asset.animations },
+        glock: { scene: glockAsset.scene, animations: glockAsset.animations },
+        m4a1: { scene: m4Asset.scene, animations: m4Asset.animations },
+        scarl: { scene: scarAsset.scene, animations: scarAsset.animations },
+      }
+      activeWeaponTemplate = m4Asset.scene
       const currentTemplate = () => operatorTemplates![operatorVariant]
       await mountMap(currentMapId)
       if (disposed || !world) return
@@ -534,7 +579,7 @@ export function createCombat(host: HTMLElement, state: CombatState) {
         const tpl = currentTemplate()
         previewOperator = createOperator(tpl.body, tpl.clips, activeWeaponTemplate, skinIndex); preview.add(previewOperator.root)
       }
-      viewmodel = createTacticalViewmodel(weaponTemplates[activeWeaponId], skinIndex); weaponCamera.add(viewmodel.root)
+      viewmodel = buildViewmodel(activeWeaponId); weaponCamera.add(viewmodel.root)
       const hdr = await new RGBELoader().loadAsync('/env.hdr')
       if (disposed) { hdr.dispose(); return }
       const pmrem = new T.PMREMGenerator(renderer)

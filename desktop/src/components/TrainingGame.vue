@@ -163,11 +163,11 @@
             <div><kbd>SHIFT</kbd><span>静步慢走</span></div>
             <div><kbd>SPACE</kbd><span>跳跃</span></div>
             <div><kbd>ESC</kbd><span>暂停菜单</span></div>
-            <div><kbd>1 2 3</kbd><span>切换主武器</span></div>
+            <div><kbd>1 - 4</kbd><span>切换武器</span></div>
           </div>
 
           <div class="weapon-picker">
-            <span class="setting-label">主武器</span>
+            <span class="setting-label">武器</span>
             <div class="weapon-buttons">
               <button v-for="w in weapons" :key="w.id" :class="{ selected: state.weaponId === w.id }" :disabled="state.loading" @click="game?.weapon(w.id)">
                 {{ w.slot }}. {{ w.name }} <small>{{ w.caliber }}</small>
@@ -291,9 +291,9 @@ const state = reactive<CombatState>({
   renderScale: 100,
   connection: '等待加载',
   mapTag: MAPS[0]!.tag,
-  weaponId: 'm4a1',
-  weaponName: 'M4A1',
-  weaponCaliber: '5.56 NATO',
+  weaponId: 'ak74m',
+  weaponName: 'AK-74M',
+  weaponCaliber: '5.45×39',
   loading: true,
   loadError: '',
   health: 100,
@@ -539,7 +539,7 @@ kbd {
   margin: 0 24px 14px;
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
 }
-.weapon-buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; flex: 1; }
+.weapon-buttons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; flex: 1; }
 .weapon-buttons button { font-size: 11px; padding: 7px 6px; background: #141920; text-align: center; }
 .weapon-buttons button small { display: block; font-size: 9px; color: #7f8d9a; margin-top: 2px; }
 .weapon-buttons button.selected { border-color: #d9a441; color: #f4cc77; background: #222019; }

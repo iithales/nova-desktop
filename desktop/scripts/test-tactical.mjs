@@ -196,4 +196,17 @@ for (const rifleName of ['ak47', 'scarl']) {
   }
   rifleVm.dispose()
 }
-console.log('PASS: tactical assets, SWAT & masked operators, M4A1/AK-47/SCAR-L viewmodels, three skins, material isolation, and fitted grips.')
+const { createAnimatedViewmodel } = await import(moduleURL('animated-viewmodel'))
+const ak74Anim = await load('ak74m-animated')
+const ak74Vm = createAnimatedViewmodel(ak74Anim.scene, ak74Anim.animations, {
+  name: 'AK74M', scale: .45, rotY: Math.PI, cameraNode: 'Camera', offset: [.072, .052, -.055], muzzleOffset: [.08, -.03, -.78],
+  clips: { idle: 'Rig|AK_Idle', walk: 'Rig|AK_Walk', draw: 'Rig|AK_Draw', shoot: 'Rig|AK_Shot', reload: 'Rig|AK_Reload' }, reloadDuration: 2.55,
+})
+ak74Vm.draw(); ak74Vm.update(.1, false, 0, 0, false, .1); ak74Vm.eject(); ak74Vm.update(.1, true, .04, 2.0, true, .2); ak74Vm.dispose()
+const glockAnim = await load('glock-animated')
+const glockVm = createAnimatedViewmodel(glockAnim.scene, glockAnim.animations, {
+  name: 'Glock19', scale: 1, rotY: Math.PI, offset: [.045, -1.565, -.065], muzzleOffset: [.09, -.05, -.42],
+  clips: { idle: 'Idle', walk: 'Run', draw: 'Take', shoot: 'Shoot', reload: 'Reload' }, reloadDuration: 1.88,
+})
+glockVm.draw(); glockVm.update(.1, false, 0, 0, false, .1); glockVm.eject(); glockVm.update(.1, true, .03, 1.5, true, .2); glockVm.dispose()
+console.log('PASS: tactical assets, SWAT & masked operators, native-animated AK-74M & Glock-19, M4A1/SCAR-L viewmodels, three skins, and fitted grips.')

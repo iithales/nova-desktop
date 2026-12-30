@@ -1,7 +1,7 @@
 // CS-inspired unscoped primary rifles tuned for this game's metre-based world.
 export const M4 = Object.freeze({ magazine: 30, interval: .09, reload: 2.45, fov: 75, speed: 4.3, walkSpeed: 2.05 })
 
-export type WeaponId = 'm4a1' | 'ak47' | 'scarl'
+export type WeaponId = 'ak74m' | 'glock' | 'm4a1' | 'scarl'
 
 export interface WeaponProfile {
   id: WeaponId
@@ -9,6 +9,7 @@ export interface WeaponProfile {
   name: string
   caliber: string
   asset: string
+  animated: boolean
   magazine: number
   reserve: number
   interval: number
@@ -20,9 +21,10 @@ export interface WeaponProfile {
 }
 
 export const WEAPONS: readonly WeaponProfile[] = [
-  { id: 'm4a1', slot: 1, name: 'M4A1', caliber: '5.56 NATO', asset: '/vendor/tactical/m4a1.glb', magazine: 30, reserve: 120, interval: .09, reload: 2.45, bodyDamage: 34, headDamage: 100, spreadScale: 1.0, recoilScale: 1.0 },
-  { id: 'ak47', slot: 2, name: 'AK-47', caliber: '7.62×39', asset: '/vendor/tactical/ak47.glb', magazine: 30, reserve: 120, interval: .10, reload: 2.45, bodyDamage: 38, headDamage: 100, spreadScale: 1.08, recoilScale: 1.2 },
-  { id: 'scarl', slot: 3, name: 'SCAR-L', caliber: '5.56 NATO', asset: '/vendor/tactical/scarl.glb', magazine: 30, reserve: 120, interval: .096, reload: 2.45, bodyDamage: 35, headDamage: 100, spreadScale: .92, recoilScale: .92 },
+  { id: 'ak74m', slot: 1, name: 'AK-74M', caliber: '5.45×39', asset: '/vendor/tactical/ak74m-animated.glb', animated: true, magazine: 30, reserve: 120, interval: .10, reload: 2.55, bodyDamage: 38, headDamage: 100, spreadScale: 1.04, recoilScale: 1.15 },
+  { id: 'glock', slot: 2, name: 'GLOCK-19', caliber: '9×19mm', asset: '/vendor/tactical/glock-animated.glb', animated: true, magazine: 18, reserve: 90, interval: .16, reload: 1.88, bodyDamage: 28, headDamage: 90, spreadScale: .85, recoilScale: .72 },
+  { id: 'm4a1', slot: 3, name: 'M4A1', caliber: '5.56 NATO', asset: '/vendor/tactical/m4a1.glb', animated: false, magazine: 30, reserve: 120, interval: .09, reload: 2.45, bodyDamage: 34, headDamage: 100, spreadScale: 1.0, recoilScale: 1.0 },
+  { id: 'scarl', slot: 4, name: 'SCAR-L', caliber: '5.56 NATO', asset: '/vendor/tactical/scarl.glb', animated: false, magazine: 30, reserve: 120, interval: .096, reload: 2.45, bodyDamage: 35, headDamage: 100, spreadScale: .92, recoilScale: .92 },
 ] as const
 
 export function getWeaponProfile(id: WeaponId): WeaponProfile {

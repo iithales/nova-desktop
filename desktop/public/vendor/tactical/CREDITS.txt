@@ -20,9 +20,14 @@ FPS Arms: bumstrum / DJMaesen
 https://sketchfab.com/3d-models/fps-arms-9452ce4cddde4110a4fd73e555a8e412
 License: CC BY 4.0
 
-FPS AK-74M Animations (rig / grip source): ccransh
+FPS AK-74M Animations (full native animated rifle & Substance Painter arms): Cransh (ccransh)
 https://sketchfab.com/3d-models/fps-ak-74m-animations-94be8385c402474cacd39bc096c6ca14
+Local file: ak74m-animated.glb (textures compressed to 1024px JPEG, all 8 native animations preserved)
 License: CC BY 4.0
+
+Animated Glock-19 Sidearm & Tactical Soldier Hands: redistributed from Ieida/Tactical-FPS-Godot
+https://github.com/Ieida/Tactical-FPS-Godot/blob/main/weapons/guns/glock/animatedpistol.glb
+Local file: glock-animated.glb (8 native animations: Take, Idle, Run, Shoot, Reload, Hide)
 
 Active character meshes:
 1) Default SWAT Operator: Soldier.glb (Vanguard) from Three.js official examples (Mixamo)
