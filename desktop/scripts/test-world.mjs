@@ -145,7 +145,8 @@ console.log(`PASS: map render partition preserves ${beforePartition} triangles a
 partition.dispose(); flatTree.dispose(); world.tree.dispose(); floorMesh.geometry.dispose(); floorMesh.material.dispose()
 
 const tacticalMaterialsUrl = moduleSource('tactical-materials')
-const { buildDustArenaMap } = await import(moduleSource('maps/dust-arena', { '../tactical-materials': tacticalMaterialsUrl }))
+const dustPropsUrl = moduleSource('maps/props', { '../tactical-materials': tacticalMaterialsUrl })
+const { buildDustArenaMap } = await import(moduleSource('maps/dust-arena', { '../tactical-materials': tacticalMaterialsUrl, './props': dustPropsUrl }))
 const dust = buildDustArenaMap(4)
 const dustWorld = prepareWorld(dust.scene, { scaleToWidth: null, spawnHint: dust.spawnHint, enemySpawnHints: dust.enemySpawnHints })
 assert.equal(dustWorld.enemySpawns.length, 5, 'Dust Arena places 5 tactical enemy spawns')

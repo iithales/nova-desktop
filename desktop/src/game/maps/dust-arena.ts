@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { applyWorldBoxUV, createTacticalMaterials, type TacticalMaterialLibrary } from '../tactical-materials'
+import { populateDustArenaProps } from './props'
 
 export interface ProceduralMapBuild {
   scene: T.Group
@@ -86,6 +87,7 @@ export function buildDustArenaMap(anisotropy = 4): ProceduralMapBuild {
     mesh.castShadow = false
     mesh.receiveShadow = true
     mesh.userData.noShadowCast = true
+    mesh.userData.noCollision = true
     scene.add(mesh)
   }
 
@@ -179,6 +181,7 @@ export function buildDustArenaMap(anisotropy = 4): ProceduralMapBuild {
   addBox(1.4, 1.1, 3.6, -7.8, 0, 18.2, materials.concreteDark, { tile: 2.4, name: 'ct_cover_west' })
   addBox(1.4, 1.1, 3.6, 7.8, 0, 18.2, materials.concreteDark, { tile: 2.4, name: 'ct_cover_east' })
 
+  const props = populateDustArenaProps(scene, materials)
   scene.updateMatrixWorld(true)
 
   return {
@@ -193,6 +196,7 @@ export function buildDustArenaMap(anisotropy = 4): ProceduralMapBuild {
       [19.2, 4, -21.5],  // Bombsite B balcony
     ],
     dispose() {
+      props.dispose()
       geometries.forEach(g => g.dispose())
       materials.dispose()
     },

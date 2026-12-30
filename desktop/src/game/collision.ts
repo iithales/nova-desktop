@@ -6,25 +6,41 @@ import { Capsule } from 'three/examples/jsm/math/Capsule.js'
 // Merge only positions/indices in world space: textures and render meshes are untouched.
 // BVH avoids expanding the 1.2M-triangle map into millions of JS triangle objects.
 export function createCollision(root: T.Object3D) {
-  const meshes: T.Mesh[] = []
+  const meshes: { mesh: T.Mesh; matrices: T.Matrix4[] }[] = []
   let vertexCount = 0, indexCount = 0
+  const instMatrix = new T.Matrix4(), worldMatrix = new T.Matrix4()
   root.traverse(object => {
-    if (!(object instanceof T.Mesh)) return
-    meshes.push(object)
-    vertexCount += object.geometry.attributes.position!.count
-    indexCount += object.geometry.index?.count ?? object.geometry.attributes.position!.count
+    if (!(object instanceof T.Mesh) || object.userData.noCollision) return
+    const vCount = object.geometry.attributes.position!.count
+    const iCount = object.geometry.index?.count ?? vCount
+    if (object instanceof T.InstancedMesh) {
+      const matrices: T.Matrix4[] = []
+      for (let k = 0; k < object.count; k++) {
+        object.getMatrixAt(k, instMatrix)
+        matrices.push(worldMatrix.copy(object.matrixWorld).multiply(instMatrix).clone())
+      }
+      meshes.push({ mesh: object, matrices })
+      vertexCount += vCount * matrices.length
+      indexCount += iCount * matrices.length
+    } else {
+      meshes.push({ mesh: object, matrices: [object.matrixWorld] })
+      vertexCount += vCount
+      indexCount += iCount
+    }
   })
   const positions = new Float32Array(vertexCount * 3), indices = new Uint32Array(indexCount), point = new T.Vector3()
   let vertexOffset = 0, indexOffset = 0
-  for (const mesh of meshes) {
+  for (const { mesh, matrices } of meshes) {
     const attribute = mesh.geometry.attributes.position!, index = mesh.geometry.index
-    for (let i = 0; i < attribute.count; i++) {
-      point.fromBufferAttribute(attribute, i).applyMatrix4(mesh.matrixWorld)
-      point.toArray(positions, (vertexOffset + i) * 3)
-    }
     const count = index?.count ?? attribute.count
-    for (let i = 0; i < count; i++) indices[indexOffset + i] = vertexOffset + (index ? index.getX(i) : i)
-    vertexOffset += attribute.count; indexOffset += count
+    for (const mat of matrices) {
+      for (let i = 0; i < attribute.count; i++) {
+        point.fromBufferAttribute(attribute, i).applyMatrix4(mat)
+        point.toArray(positions, (vertexOffset + i) * 3)
+      }
+      for (let i = 0; i < count; i++) indices[indexOffset + i] = vertexOffset + (index ? index.getX(i) : i)
+      vertexOffset += attribute.count; indexOffset += count
+    }
   }
   const geometry = new T.BufferGeometry()
   geometry.setAttribute('position', new T.BufferAttribute(positions, 3)); geometry.setIndex(new T.BufferAttribute(indices, 1))
